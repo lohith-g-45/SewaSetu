@@ -1,0 +1,71 @@
+# AI Usage
+
+This project was built with heavy use of an AI coding agent (Claude). This
+document is honest about how it was used and, importantly, where the AI was
+**wrong** and how that was caught — because "AI wrote it" is only trustworthy if
+the mistakes are surfaced, not hidden.
+
+## How AI was used
+
+- **Investigation**: reading the inherited code, logs and seed data, and drafting
+  the step-1 report. Every claim was checked against the running system or the
+  data before it went in.
+- **Test-first implementation**: writing the failing test, then the fix, for each
+  finding. The human-reviewed git history (red commit → green commit) is the
+  record.
+- **Data analysis**: measuring the real backlog and name-corruption counts on a
+  fresh copy of the seed, and writing the idempotent repair migrations.
+- **MCP servers, evals, load test, deploy files, and these docs.**
+
+The AI did not have authority to make irreversible decisions: production data
+repairs were dry-run-first with counts reported, deployment was left for the
+human's VM, and every autonomous judgement call is logged in `DECISIONS.md`.
+
+## Where the AI was wrong (caught and corrected)
+
+### 1. The "sequential IDs → scraping" claim — disproved
+An early hypothesis (and a plausible reading of the brief's fraud report) was
+that application IDs were sequential, so an attacker could walk `/application/1`,
+`/2`, `/3`… and scrape every record. **This was false.** Checking the seed, the
+IDs are effectively random, not a dense sequence. The real vulnerability was the
+**missing authorization** (IDOR), not predictable IDs — so the fix is ownership
+checks, not "obfuscate the IDs". Reporting the wrong root cause would have led to
+security theatre (e.g. UUIDs) while leaving the actual hole open.
+
+### 2. MCP SDK API assumption — wrong version shape
+The first attempt used `mcp.server.fastmcp.FastMCP`. The installed SDK is MCP
+2.x, where that was renamed to `MCPServer` with a changed API. Caught at import;
+switched to the 2.x API (`MCPServer`, `Context.headers`, `streamable_http_app`).
+
+### 3. Streamable-HTTP routing — silent 404
+Mounting the MCP apps at `/mcp/citizen` initially returned "Not Found" on the
+MCP `initialize` call. The cause was the mount/inner-path interaction; the
+canonical endpoint needs a trailing slash (`/mcp/citizen/`). Found by running a
+real MCP client against the server rather than assuming it worked.
+
+### 4. The "fixed" app still failed the load test — not reported as a win
+The first load-test run of the fixed app still produced **69 errors (0.52%)**.
+Rather than present that as success, the logs were read: psycopg2's
+`ThreadedConnectionPool` was raising `trying to put unkeyed connection` under
+heavy churn when threads over-subscribe the pool. The fix (a `put_db` that
+tolerates the bookkeeping error, plus a `get_db` that queues) was added
+test-first, and only then did the load test show **0 errors**. The numbers in
+`LOAD_TEST.md` are from that corrected run.
+
+### 5. Connection-exhaustion mechanism — initially mis-modelled
+The first mental model was "sync workers hold one connection each, so you'd need
+100+ workers to exhaust Postgres". That's incomplete: the exhaustion shows up
+with **threaded** workers (many concurrent requests per process, each opening a
+connection in the inherited code). The load test was built with threaded workers
+to reproduce the real failure (`FATAL: sorry, too many clients already`) rather
+than a strawman.
+
+## Verification discipline
+
+- Data-repair counts were measured, not estimated, and re-checked for
+  idempotency (a second run is a no-op).
+- The MCP authorization boundary was tested both at the logic layer and
+  end-to-end over HTTP with a real MCP client.
+- Load-test numbers come from a reproducible Locust run with DB connections
+  sampled from `pg_stat_activity`.
+- Nothing here claims "done" without a test, a measurement, or a trace behind it.

@@ -181,3 +181,69 @@ the DC with "anyone could approve a pension," say so and I'll reorder.
    (set DEEMED_APPROVED with correct decided_at/decided_by + SMS) for your review.
 
 No code will change until you approve.
+
+---
+
+# Implementation record (steps 2–6)
+
+The checkpoint above was approved. Every fix below was built **test-first**: a
+failing test was committed, then the fix in a later commit. Run any test at the
+test-commit to see it fail (red) and at the fix-commit to see it pass (green).
+The suite is **97 tests** and all pass on the current `main`.
+
+## Top-5 fixes — test SHA → fix SHA
+
+| # | Finding | Test (red) | Fix (green) |
+|---|---|---|---|
+| 1 | Deemed approval dead | `0bdc664` | `e293af1` |
+| 1 | …skip ineligible (<60), flag them | `e83f670` | `6216dee` |
+| 2 | PII / IDOR on `/ack` and `/application` | `961093b` | `04e0e64` |
+| 3 | Name corruption + Indic PDF | `c681483` | `5b57352` |
+| 4 | Month-end DB connection exhaustion | `3b07d6f` | `ff22193` |
+| 4 | …pool queues under surge; robust put_db | `2e51e46`, `90c9d7f` | `96df467` |
+| 5 | DOB day/month swap | `42ab5ec` | `3de5fc6` |
+
+## Security & reliability fixes — test SHA → fix SHA
+
+| Finding | Test (red) | Fix (green) |
+|---|---|---|
+| Secrets in repo → environment, rotated | `309ef23` | `5bcecb1` |
+| Admin privilege escalation | `de96195` | `7dcee80` |
+| SQL injection in `/status/reset` | `f9e15ab` | `f6240a5` |
+| Captcha not checked + OTP abuse | `b78ad6f` | `72830af` |
+| Citizen auth hardening (bcrypt rehash, lockout, reset) | `4a9d145` | `4043b82` |
+| Upload security (magic bytes, size, generated name) | `4e54422` | `2b0acdd` |
+| Duplicate race + app-number collisions | test+fix in `f32de72` † | `f32de72` |
+| Timezone/deadline correctness (IST) | test+fix in `0346d36` † | `0346d36` |
+| Citizen UX (plain errors, live links) | test+fix in `bd02c1d` † | `bd02c1d` |
+| OTP-verified correct/withdraw flow | `62d3ea7` | `a88da3a` |
+| Data repair: backlog + names (idempotent, audited) | `65b67e3` | `5accbe4` |
+| Citizen sees DEEMED_APPROVED in plain language | `dcad507` | `882c15c` |
+| Citizen + Admin MCP servers + authz | `ceaa851`, `613866d` | `cf653d6` |
+| Evals + public `/evals` dashboard | `9fd5a88` | `04eb0a1` |
+
+† For these three the failing test and its fix landed in a single commit rather
+than two (red then green). The test still fully covers the fix; I'm noting the
+deviation from strict test-first rather than hiding it.
+
+Data-repair counts are in **DATA_REPAIRS.md**; the load-test before/after is in
+**LOAD_TEST.md**; judgement calls are in **DECISIONS.md**.
+
+## What I chose NOT to do (and why)
+
+- **Did not rewrite the 86,128 historical 02:00 "admin" decisions.** They are
+  almost certainly a mislabelled batch job, but they are *decided* applications;
+  altering production decisions is the DC's call, not mine. Reported only.
+- **Did not invent or guess truncated names** (435 of them). An incomplete
+  pension record is flagged (`name_review = TRUE`) for human re-verification;
+  only exactly-reversible mojibake (60) was repaired.
+- **Did not auto-approve overdue applicants who were under 60** (73). Deemed
+  approval is a consequence of *eligible* inaction; these are flagged, not paid.
+- **Did not touch the ~344 still-within-SLA PENDING applications.**
+- **Did not add per-IP rate limiting in the app** — the client IP belongs to the
+  proxy; per-IP limits live in Caddy, per-mobile/per-account limits in the app
+  (DECISIONS D6).
+- **Did not build a chatbot, RAG, microservices, or k8s** — out of scope.
+- **Did not change the citizen login contract** — existing citizens still log in
+  with mobile + DOB; the legacy hash is transparently upgraded to bcrypt on a
+  successful login, and hardening (lockout, OTP reset) was added *around* it.

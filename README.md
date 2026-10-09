@@ -1,19 +1,113 @@
 # Sewa Setu — Old Age Pension Portal
 
-Handover copy. Vendor maintenance contract ended 31/01/2026.
+An inherited Flask portal for an old-age pension scheme (Government of
+Purvanchal), taken over after the vendor contract ended. This repository fixes
+the critical defects, hardens security, repairs the damaged production data, and
+adds an MCP interface, an evaluation dashboard, and a deployable stack — all
+built **test-first** with the failing test committed before each fix.
 
-## Running
+Start with the DC's briefing (`dc-briefing.mp3`) and `BRIEF.md`, then
+`INVESTIGATION.md`.
 
+## What was fixed (headline)
+
+The five highest-impact defects, by citizen harm:
+
+1. **Deemed approval was dead** — the nightly RTPS job had been crashing for
+   months, so ~4,500 overdue applications were stuck. Revived, made idempotent
+   and timezone-correct, and the backlog repaired (back-dated to SLA expiry).
+2. **PII / IDOR** — anyone could read any citizen's bank details via `/ack` and
+   `/application`. Now ownership-checked.
+3. **Corrupted names + broken Indic PDF** — names were mojibake/truncated and
+   acknowledgments rendered Indic scripts as `????`. Character-safe handling and
+   Unicode PDFs; damaged names repaired where exactly reversible, flagged
+   otherwise (never invented).
+4. **Month-end outage** — a new DB connection per request, held during slow PDF
+   work, exhausted Postgres under load. Now a bounded pool that queues under
+   surge, with the connection released before the PDF. Measured: errors
+   2.06% → 0%, throughput +41% (see `LOAD_TEST.md`).
+5. **DOB day/month swap** — dates parsed month-first silently changed ages and
+   locked people out. Now day-first (DD/MM/YYYY), with eligibility checked on the
+   application date.
+
+Also fixed test-first: admin privilege escalation, SQL injection in
+`/status/reset`, secrets committed to the repo, unchecked captcha and OTP abuse,
+weak citizen auth (bcrypt rehash + lockout + OTP reset, **without breaking the
+existing mobile+DOB login**), upload validation, duplicate-application races, and
+timezone/deadline correctness. Full finding → test SHA → fix SHA table in
+`INVESTIGATION.md`.
+
+## Running locally
+
+```bash
+cp .env.example .env     # fill in SECRET_KEY, DB_PASSWORD, ADMIN_*, SITE_ADDRESS
+docker compose up --build -d
 ```
-docker compose up --build
+
+- Portal: via Caddy at `https://$SITE_ADDRESS` (set `SITE_ADDRESS=:80` for plain
+  HTTP locally), or the app directly if you expose port 8000.
+- SMS gateway console (simulated): `/__gateway/` — "sent" OTPs appear here.
+- Health: `/healthz` (reports the running git SHA).
+- Evaluations dashboard (public, read-only): `/evals`.
+
+The database loads `seed/seed.sql` once, only when its volume is empty.
+
+## Tests
+
+```bash
+pip install -r app/requirements.txt -r requirements-dev.txt
+# a disposable Postgres on 127.0.0.1:55432 (user/pass/db = test/test/postgres):
+docker run -d --name sewasetu-testdb -e POSTGRES_PASSWORD=test \
+    -e POSTGRES_USER=test -e POSTGRES_DB=postgres -p 127.0.0.1:55432:5432 postgres:15
+python -m pytest        # 99 tests
 ```
 
-- Portal: http://localhost:8000
-- SMS gateway console (simulated telecom): http://localhost:8000/__gateway/ —
-  "sent" OTPs appear here once delivered. The gateway runs on the internal
-  network and is served through the portal, so only one port is exposed.
-- Database: Postgres, loaded from `seed/seed.sql` on first boot
+Tests run against a throwaway Postgres (fresh DB per session, truncated per
+test) — never the seed/production database.
 
-Production server logs (Jan–Jun 2026) are provided in `logs/`.
+## MCP servers (Part B)
 
-Listen to `dc-briefing.mp3` first (the DC's briefing), then read `BRIEF.md`.
+Two Model Context Protocol servers, served over streamable HTTP alongside the
+portal (one ASGI process, `app/asgi.py`), both calling the same service layer as
+the web routes:
+
+- **Citizen** — `/mcp/citizen/` — look up *your own* applications. Authenticate
+  with a signed bearer token from `/account/mcp-token` (issued after login).
+- **Admin** — `/mcp/admin/` — list pending, approve/reject, run deemed approval.
+  Requires the `ADMIN_MCP_TOKEN` bearer token.
+
+Authorization is enforced and tested: a citizen can never read another citizen's
+data or invoke an admin tool (`tests/test_mcp_authz.py`).
+
+## Data repairs
+
+Idempotent, audited, dry-run-first migrations in `app/scripts/repair_data.py`.
+Real before/after counts in `DATA_REPAIRS.md`. Nothing is wiped or re-seeded.
+
+## Deployment
+
+See `DEPLOY` section of this file's companion docs and `docker-compose.yml`.
+In short, on a small free VM:
+
+```bash
+cp .env.example .env    # set SITE_ADDRESS=<public-ip>.sslip.io, GIT_SHA=$(git rev-parse HEAD)
+GIT_SHA=$(git rev-parse HEAD) docker compose up --build -d
+./scripts/smoke_test.sh https://<public-ip>.sslip.io
+```
+
+Caddy obtains HTTPS automatically for `<ip>.sslip.io` (no DNS setup). The app
+applies migrations and runs the deemed-approval catch-up on start; cron runs it
+nightly at 02:00 IST.
+
+## Document index
+
+| File | What it is |
+|---|---|
+| `INVESTIGATION.md` | Step-1 investigation + the full test→fix table and "what I chose not to do" |
+| `SECURITY.md` | Threat model and every security fix |
+| `DATA_REPAIRS.md` | The two data repairs with real before/after counts |
+| `LOAD_TEST.md` | Month-end load test, before/after numbers |
+| `DECISIONS.md` | Judgement calls made autonomously |
+| `AI_USAGE.md` | How AI was used, including real mistakes caught |
+| `LOOM_SCRIPT.md` | Walkthrough script for the demo video |
+| `BRIEF.md` / `prompts/PROMPT.md` | The original brief |
