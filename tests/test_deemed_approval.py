@@ -69,6 +69,16 @@ def test_dry_run_changes_nothing(db):
     assert res["count"] == 1  # reports what it *would* approve
 
 
+def test_under_60_overdue_is_not_approved_but_flagged(db):
+    # Overdue but ineligible (under 60 on the application date): must NOT be
+    # deemed-approved; it is reported as flagged for the DC instead.
+    app_id = insert_application(db, submitted_at=_dt(2026, 1, 1), dob="1975-01-01")
+    res = run_deemed_approval(db, now=now_ist_fixed())
+    status, _, _, _, _ = row(db, app_id)
+    assert status == "PENDING"
+    assert app_id in [f["id"] for f in res.get("flagged_ineligible", [])]
+
+
 def test_sends_one_sms_per_approval(db):
     insert_application(db, mobile="9111111111", submitted_at=_dt(2026, 1, 1))
     insert_application(db, mobile="9222222222", submitted_at=_dt(2026, 1, 2))
