@@ -63,6 +63,11 @@ SCHEME_DEADLINE = services.scheme_deadline()
 MIN_AGE = int(services.cfg("pension", "min_age", "MIN_AGE", "60"))
 SLA_DAYS = services.sla_days()
 
+# OTP abuse controls (per mobile, never global — a month-end spike of distinct
+# citizens must not be throttled).
+OTP_SEND_LIMIT_PER_HOUR = int(services.cfg("app", "otp_send_limit", "OTP_SEND_LIMIT", "5"))
+OTP_MAX_ATTEMPTS = int(services.cfg("app", "otp_max_attempts", "OTP_MAX_ATTEMPTS", "5"))
+
 BLOCKS = ["Sonari", "Rajapara", "Dhemaji Pathar", "Borgaon", "Namti", "Khelua"]
 
 import logging
@@ -160,15 +165,29 @@ def apply():
         return redirect(url_for("index"))
     if request.method == "POST":
         mobile = request.form.get("mobile", "").strip()
-        captcha = request.form.get("captcha", "")
+        captcha = request.form.get("captcha", "").strip()
         if len(mobile) != 10 or not mobile.isdigit():
-            flash("Something went wrong. Please try again.")
+            flash("Please enter a valid 10-digit mobile number.")
             return render_template("apply.html", captcha_q=make_captcha())
-        code = str(random.randint(100000, 999999))
+        # Captcha is now actually checked (it was generated but ignored).
+        if str(session.get("captcha_answer")) != captcha:
+            flash("The answer to the security question was incorrect. "
+                  "Please try the new question below.")
+            return render_template("apply.html", captcha_q=make_captcha())
         conn = get_db()
         cur = conn.cursor()
+        # Per-mobile send rate limit (not global, so a month-end spike of
+        # distinct citizens is unaffected).
+        cur.execute("SELECT count(*) FROM otps WHERE mobile = %s AND created_at > %s",
+                    (mobile, services.now_ist_naive() - timedelta(hours=1)))
+        if cur.fetchone()[0] >= OTP_SEND_LIMIT_PER_HOUR:
+            cur.close(); put_db(conn)
+            flash("Too many OTP requests for this number. Please wait a little "
+                  "while before requesting another OTP.")
+            return render_template("apply.html", captcha_q=make_captcha())
+        code = str(random.randint(100000, 999999))
         cur.execute("INSERT INTO otps (mobile, code, created_at) VALUES (%s, %s, %s)",
-                    (mobile, code, datetime.now()))
+                    (mobile, code, services.now_ist_naive()))
         conn.commit()
         cur.close(); put_db(conn)
         send_sms(mobile, "Your Sewa Setu OTP is %s. Valid for 5 minutes." % code)
@@ -193,18 +212,31 @@ def verify():
         code = request.form.get("otp", "").strip()
         conn = get_db()
         cur = conn.cursor()
-        cur.execute("SELECT code, created_at FROM otps WHERE mobile = %s "
-                    "ORDER BY id DESC LIMIT 1", (mobile,))
+        cur.execute("SELECT id, code, created_at, used, attempts FROM otps "
+                    "WHERE mobile = %s ORDER BY id DESC LIMIT 1", (mobile,))
         row = cur.fetchone()
-        cur.close(); put_db(conn)
-        if row and row[0] == code:
-            age = (datetime.now() - row[1]).total_seconds()
-            if age > OTP_VALIDITY_SECONDS:
-                app.logger.warning("otp expired mobile=%s age=%ds" % (mobile, int(age)))
-                flash("OTP expired. Please request a new OTP.")
-                return redirect(url_for("apply"))
+        if not row or row[3]:  # no OTP, or already used (single-use)
+            cur.close(); put_db(conn)
+            flash("Invalid OTP. Please request a new OTP.")
+            return redirect(url_for("apply"))
+        otp_id, otp_code, created_at, used, attempts = row
+        if attempts >= OTP_MAX_ATTEMPTS:
+            cur.close(); put_db(conn)
+            flash("Too many incorrect attempts. Please request a new OTP.")
+            return redirect(url_for("apply"))
+        if (services.now_ist_naive() - created_at).total_seconds() > OTP_VALIDITY_SECONDS:
+            cur.close(); put_db(conn)
+            flash("OTP expired. Please request a new OTP.")
+            return redirect(url_for("apply"))
+        if otp_code == code:
+            cur.execute("UPDATE otps SET used = TRUE WHERE id = %s", (otp_id,))
+            conn.commit()
+            cur.close(); put_db(conn)
             session["verified_mobile"] = mobile
             return redirect(url_for("form_step", step=1))
+        cur.execute("UPDATE otps SET attempts = attempts + 1 WHERE id = %s", (otp_id,))
+        conn.commit()
+        cur.close(); put_db(conn)
         flash("Invalid OTP.")
     return render_template("verify.html", mobile=mobile)
 

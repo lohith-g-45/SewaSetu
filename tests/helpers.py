@@ -70,7 +70,10 @@ def submit_full(client, db, mobile="9000000001", name="Test Citizen",
     final response. OTP is read from the DB (SMS is captured, not delivered)."""
     import io
     client.get("/apply")
-    client.post("/apply", data={"mobile": mobile, "captcha": captcha})
+    # Satisfy the captcha: set a known answer and submit it.
+    with client.session_transaction() as s:
+        s["captcha_answer"] = 42
+    client.post("/apply", data={"mobile": mobile, "captcha": "42"})
     code = latest_otp(db, mobile)
     client.post("/verify", data={"otp": code})
     client.post("/form/1", data={"applicant_name": name, "dob": dob, "gender": gender,

@@ -38,7 +38,7 @@ def test_otp_is_single_use(client, db):
     insert_otp(db, "9000000001", "123456")
     r1 = client.post("/verify", data={"otp": "123456"}, follow_redirects=False)
     assert r1.status_code == 302 and "/form/1" in r1.headers["Location"]
-    r2 = client.post("/verify", data={"otp": "123456"})
+    r2 = client.post("/verify", data={"otp": "123456"}, follow_redirects=True)
     assert b"Invalid" in r2.data or b"new OTP" in r2.data
 
 
@@ -48,8 +48,7 @@ def test_otp_verify_attempt_limit(client, db):
     for _ in range(5):
         client.post("/verify", data={"otp": "000000"})
     # After the limit the correct code no longer works until a new OTP is sent.
-    r = client.post("/verify", data={"otp": "123456"})
-    assert b"/form/1" not in r.data
+    r = client.post("/verify", data={"otp": "123456"}, follow_redirects=True)
     assert b"too many" in r.data.lower() or b"new otp" in r.data.lower()
 
 
