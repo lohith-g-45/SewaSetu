@@ -300,23 +300,37 @@ def run_deemed_approval(conn, now=None, dry_run=False, sla=None, sms=None):
         sla = sla_days()
     cutoff = to_ist_naive(now) - timedelta(days=sla)
 
+    min_age = int(cfg("pension", "min_age", "MIN_AGE", "60"))
     cur = conn.cursor()
-    cur.execute("SELECT id, application_no, mobile, submitted_at FROM applications "
+    cur.execute("SELECT id, application_no, mobile, submitted_at, dob FROM applications "
                 "WHERE status = 'PENDING' AND submitted_at < %s ORDER BY id", (cutoff,))
     rows = cur.fetchall()
-    result = {"count": len(rows), "ids": [r[0] for r in rows],
-              "applications": [{"id": r[0], "application_no": r[1], "mobile": r[2]}
-                               for r in rows]}
-    if dry_run or not rows:
+
+    eligible, flagged = [], []
+    for aid, app_no, mobile, submitted_at, dob in rows:
+        # Deemed approval applies only to eligible applications; an overdue but
+        # under-age row is flagged for the DC, never silently approved.
+        if dob is not None and not is_eligible(dob, submitted_at.date(), min_age):
+            flagged.append({"id": aid, "application_no": app_no, "mobile": mobile})
+        else:
+            eligible.append((aid, app_no, mobile, submitted_at))
+
+    result = {"count": len(eligible),
+              "ids": [e[0] for e in eligible],
+              "applications": [{"id": e[0], "application_no": e[1], "mobile": e[2]}
+                               for e in eligible],
+              "flagged_ineligible": flagged}
+    if dry_run or not eligible:
         cur.close()
         return result
 
     approved = []
-    for aid, app_no, mobile, submitted_at in rows:
+    for aid, app_no, mobile, submitted_at in eligible:
         decided_at = submitted_at + timedelta(days=sla)
         cur.execute("UPDATE applications SET status = 'DEEMED_APPROVED', "
                     "decided_at = %s, decided_by = 'RTPS-AUTO' "
                     "WHERE id = %s AND status = 'PENDING'", (decided_at, aid))
+        audit(conn, aid, "DEEMED_APPROVED", "RTPS-AUTO", "SLA expiry (RTPS Act)")
         approved.append((app_no, mobile))
     conn.commit()
     cur.close()
