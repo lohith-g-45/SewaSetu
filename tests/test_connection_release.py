@@ -39,3 +39,39 @@ def test_ack_releases_db_before_rendering(client, appmod, db, monkeypatch):
     assert r.status_code == 200
     # The PDF must be rendered with NO database connection checked out.
     assert live["at_render"] == 0
+
+
+def test_get_db_waits_for_a_free_pooled_connection(monkeypatch):
+    """Under a surge the pool must act as a bounded queue: wait briefly for a
+    connection instead of erroring immediately."""
+    import services
+    from psycopg2.pool import PoolError
+
+    class FakePool:
+        def __init__(self):
+            self.calls = 0
+
+        def getconn(self):
+            self.calls += 1
+            if self.calls < 3:
+                raise PoolError("connection pool exhausted")
+            return "conn-ok"
+
+    fp = FakePool()
+    monkeypatch.setattr(services, "_ensure_pool", lambda: fp)
+    assert services.get_db(timeout=1.0, interval=0.01) == "conn-ok"
+    assert fp.calls == 3
+
+
+def test_get_db_gives_up_after_timeout(monkeypatch):
+    import pytest
+    import services
+    from psycopg2.pool import PoolError
+
+    class AlwaysBusy:
+        def getconn(self):
+            raise PoolError("connection pool exhausted")
+
+    monkeypatch.setattr(services, "_ensure_pool", lambda: AlwaysBusy())
+    with pytest.raises(PoolError):
+        services.get_db(timeout=0.2, interval=0.02)
