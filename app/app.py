@@ -602,6 +602,23 @@ def view_application(app_id):
                            status_label=services.status_label(row[8]))
 
 
+@app.route("/account/mcp-token")
+def mcp_token():
+    """Issue the logged-in citizen a bearer token for the Citizen MCP server."""
+    mobile = session.get("portal_mobile")
+    if not session.get("logged_in") or not mobile:
+        flash("Please login to get an access token.")
+        return redirect(url_for("status_login"))
+    token = services.issue_citizen_token(mobile)
+    return jsonify({
+        "token": token,
+        "token_type": "Bearer",
+        "expires_in": services.CITIZEN_TOKEN_TTL,
+        "mcp_endpoint": "/mcp/citizen/",
+        "usage": "Send header 'Authorization: Bearer <token>' to the Citizen MCP server.",
+    })
+
+
 @app.route("/application/<int:app_id>/manage", methods=["GET", "POST"])
 def manage_application(app_id):
     """OTP-verified 'correct or withdraw my PENDING application' (owner only)."""

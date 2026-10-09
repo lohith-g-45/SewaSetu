@@ -1,0 +1,77 @@
+# -*- coding: utf-8 -*-
+"""Citizen and Admin MCP servers (official MCP Python SDK, streamable HTTP).
+
+Two separate servers so the citizen surface can never reach an admin tool:
+  - Citizen MCP  -> mounted at /mcp/citizen
+  - Admin   MCP  -> mounted at /mcp/admin
+
+Every tool reads the request's ``Authorization: Bearer <token>`` header and
+delegates to ``mcp_tools``, which enforces identity and calls the shared
+``services`` layer (the same code the web portal uses). Tools never trust a
+header as an identity assertion beyond what the signed/shared token proves.
+"""
+from mcp.server.mcpserver import MCPServer, Context
+
+import mcp_tools
+
+
+def _auth(ctx):
+    headers = ctx.headers or {}
+    # Starlette Headers are case-insensitive; fall back for plain dicts.
+    return headers.get("authorization") or headers.get("Authorization")
+
+
+citizen_mcp = MCPServer(
+    name="SewaSetu Citizen",
+    instructions="Look up the status of pension applications you own. "
+                 "Authenticate with a citizen bearer token issued after OTP login.",
+)
+
+admin_mcp = MCPServer(
+    name="SewaSetu Admin",
+    instructions="Review pending pension applications and record decisions. "
+                 "Requires the admin bearer token.",
+)
+
+
+# ---- citizen tools --------------------------------------------------------
+
+@citizen_mcp.tool()
+def list_my_applications(ctx: Context) -> list:
+    """List all pension applications belonging to the authenticated citizen."""
+    return mcp_tools.citizen_list_my_applications(_auth(ctx))
+
+
+@citizen_mcp.tool()
+def get_application_status(application_no: str, ctx: Context) -> dict:
+    """Get the status of one of YOUR applications by its application number.
+
+    Returns an error if the application does not exist or is not yours.
+    """
+    return mcp_tools.citizen_get_application_status(_auth(ctx), application_no)
+
+
+# ---- admin tools ----------------------------------------------------------
+
+@admin_mcp.tool()
+def list_pending(ctx: Context, limit: int = 50) -> list:
+    """List the oldest PENDING applications awaiting a decision."""
+    return mcp_tools.admin_list_pending(_auth(ctx), limit=limit)
+
+
+@admin_mcp.tool()
+def approve_application(application_id: int, ctx: Context, reason: str = "") -> dict:
+    """Approve a PENDING application (audited)."""
+    return mcp_tools.admin_approve(_auth(ctx), application_id, reason or None)
+
+
+@admin_mcp.tool()
+def reject_application(application_id: int, ctx: Context, reason: str = "") -> dict:
+    """Reject a PENDING application (audited)."""
+    return mcp_tools.admin_reject(_auth(ctx), application_id, reason or None)
+
+
+@admin_mcp.tool()
+def run_deemed_approval(ctx: Context, dry_run: bool = True) -> dict:
+    """Run the RTPS deemed-approval sweep. Use dry_run=True to preview counts."""
+    return mcp_tools.admin_run_deemed_approval(_auth(ctx), dry_run=dry_run)

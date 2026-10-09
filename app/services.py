@@ -93,6 +93,53 @@ def status_label(status):
     return STATUS_LABELS.get(status, status)
 
 
+# ---- MCP bearer-token identity -------------------------------------------
+# Citizen tokens are signed (so the server need not keep state) and carry the
+# authenticated mobile. Admin access uses a shared secret from the environment.
+import hmac  # noqa: E402  (local, keeps top of file dependency-light)
+from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired  # noqa: E402
+
+CITIZEN_TOKEN_TTL = 24 * 3600  # seconds
+
+
+class AuthError(Exception):
+    """Raised when an MCP caller is unauthenticated or unauthorized."""
+
+
+def _citizen_serializer():
+    secret = cfg("app", "secret_key", "SECRET_KEY")
+    if not secret:
+        raise AuthError("server is missing SECRET_KEY; citizen MCP disabled")
+    return URLSafeTimedSerializer(secret, salt="mcp-citizen")
+
+
+def issue_citizen_token(mobile):
+    """Mint a signed citizen token (issue after OTP verification)."""
+    return _citizen_serializer().dumps({"mobile": str(mobile)})
+
+
+def verify_citizen_token(token, max_age=CITIZEN_TOKEN_TTL):
+    """Return the mobile a citizen token authenticates, or raise AuthError."""
+    try:
+        data = _citizen_serializer().loads(token, max_age=max_age)
+    except SignatureExpired:
+        raise AuthError("citizen token expired")
+    except BadSignature:
+        raise AuthError("invalid citizen token")
+    mobile = (data or {}).get("mobile")
+    if not mobile:
+        raise AuthError("citizen token has no subject")
+    return mobile
+
+
+def admin_mcp_token_valid(token):
+    """Constant-time check of the admin MCP shared secret."""
+    expected = cfg("app", "admin_mcp_token", "ADMIN_MCP_TOKEN")
+    if not expected or not token:
+        return False
+    return hmac.compare_digest(str(token), str(expected))
+
+
 def sanitize_name(value, maxlen=NAME_MAXLEN):
     """Clean a free-text name WITHOUT corrupting multi-byte scripts.
 
