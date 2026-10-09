@@ -67,18 +67,52 @@ def cfg(section, key, env=None, default=None):
     return default
 
 
-def get_conn():
-    """Connect to Postgres. DATABASE_URL (libpq DSN) wins, else per-field config."""
+def _conn_args():
+    """libpq connection args: a DSN string if DATABASE_URL is set, else kwargs."""
     url = os.environ.get("DATABASE_URL")
     if url:
-        return psycopg2.connect(url)
-    return psycopg2.connect(
+        return (url,), {}
+    return (), dict(
         host=cfg("database", "host", "DB_HOST", "db"),
         port=cfg("database", "port", "DB_PORT", "5432"),
         dbname=cfg("database", "name", "DB_NAME", "sewasetu"),
         user=cfg("database", "user", "DB_USER", "sewasetu"),
         password=cfg("database", "password", "DB_PASSWORD", ""),
     )
+
+
+def get_conn():
+    """A standalone connection (for scripts/migrations, not the web pool)."""
+    args, kw = _conn_args()
+    return psycopg2.connect(*args, **kw)
+
+
+# ---------------------------------------------------------------------------
+# Connection pool for the web app. One connection per request was opened and
+# held during slow PDF work, exhausting Postgres at month-end; a bounded pool
+# plus releasing the connection before slow work is the fix.
+# ---------------------------------------------------------------------------
+_POOL = None
+
+
+def _ensure_pool():
+    global _POOL
+    if _POOL is None:
+        from psycopg2.pool import ThreadedConnectionPool
+        minc = int(cfg("database", "pool_min", "DB_POOL_MIN", "1"))
+        maxc = int(cfg("database", "pool_max", "DB_POOL_MAX", "10"))
+        args, kw = _conn_args()
+        _POOL = ThreadedConnectionPool(minc, maxc, *args, **kw)
+    return _POOL
+
+
+def get_db():
+    return _ensure_pool().getconn()
+
+
+def put_db(conn):
+    if conn is not None and _POOL is not None:
+        _POOL.putconn(conn)
 
 
 def sla_days():

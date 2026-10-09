@@ -21,6 +21,7 @@ from flask import (Flask, request, session, redirect, url_for, render_template,
                    flash, send_file, abort, jsonify)
 from fpdf import FPDF
 
+import services
 from services import sanitize_name
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -74,13 +75,11 @@ except Exception:
 
 
 def get_db():
-    return psycopg2.connect(
-        host=config.get("database", "host"),
-        port=config.get("database", "port"),
-        dbname=config.get("database", "name"),
-        user=config.get("database", "user"),
-        password=config.get("database", "password"),
-    )
+    return services.get_db()
+
+
+def put_db(conn):
+    services.put_db(conn)
 
 
 def hash_password(p):
@@ -168,7 +167,7 @@ def apply():
         cur.execute("INSERT INTO otps (mobile, code, created_at) VALUES (%s, %s, %s)",
                     (mobile, code, datetime.now()))
         conn.commit()
-        cur.close(); conn.close()
+        cur.close(); put_db(conn)
         send_sms(mobile, "Your Sewa Setu OTP is %s. Valid for 5 minutes." % code)
         session.permanent = True
         session["apply_mobile"] = mobile
@@ -194,7 +193,7 @@ def verify():
         cur.execute("SELECT code, created_at FROM otps WHERE mobile = %s "
                     "ORDER BY id DESC LIMIT 1", (mobile,))
         row = cur.fetchone()
-        cur.close(); conn.close()
+        cur.close(); put_db(conn)
         if row and row[0] == code:
             age = (datetime.now() - row[1]).total_seconds()
             if age > OTP_VALIDITY_SECONDS:
@@ -316,7 +315,7 @@ def handle_submission():
 
     cur.execute("SELECT count(*) FROM applications WHERE mobile = %s", (mobile,))
     if cur.fetchone()[0] > 0:
-        cur.close(); conn.close()
+        cur.close(); put_db(conn)
         flash("An application already exists for this mobile number. "
               "Duplicate applications are not permitted.")
         return redirect(url_for("index"))
@@ -342,14 +341,18 @@ def handle_submission():
                     (mobile, hash_password(portal_pass)))
     conn.commit()
 
+    # Read the fields, then RELEASE the DB connection before the slow PDF work
+    # so the pool is not held during rendering (the month-end exhaustion cause).
+    fields = fetch_ack_fields(cur, new_id)
+    cur.close(); put_db(conn)
+
     app.logger.info("generating acknowledgment pdf application=%d" % new_id)
-    pdf_bytes = generate_acknowledgment(cur, new_id)
+    pdf_bytes = render_acknowledgment(fields)
     ack_dir = os.path.join(UPLOAD_DIR, "ack")
     os.makedirs(ack_dir, exist_ok=True)
     with open(os.path.join(ack_dir, "%d.pdf" % new_id), "wb") as out:
         out.write(pdf_bytes)
 
-    cur.close(); conn.close()
     session.pop("form_data", None)
     session.pop("doc_path", None)
     session.pop("verified_mobile", None)
@@ -363,11 +366,23 @@ def handle_submission():
     return render_template("confirmation.html", app_no=app_no, app_id=new_id)
 
 
-def generate_acknowledgment(cur, app_id):
+ACK_FIELDS = ["application_no", "applicant_name", "mobile", "dob", "village",
+              "block", "bank_account", "ifsc", "submitted_at", "status"]
+
+
+def fetch_ack_fields(cur, app_id):
     cur.execute("SELECT application_no, applicant_name, mobile, dob, village, block, "
                 "bank_account, ifsc, submitted_at, status FROM applications WHERE id = %s",
                 (app_id,))
     row = cur.fetchone()
+    if row is None:
+        return None
+    return dict(zip(ACK_FIELDS, row))
+
+
+def render_acknowledgment(fields):
+    """Build the acknowledgment PDF from a plain dict. Pure: holds NO database
+    connection, so the slow PDF work can run after the connection is released."""
     pdf = FPDF()
     # Embed Unicode fonts so Indic names render instead of printing "?".
     pdf.add_font("NotoBengali", "", os.path.join(FONT_DIR, "NotoSansBengali-Regular.ttf"), uni=True)
@@ -386,7 +401,8 @@ def generate_acknowledgment(cur, app_id):
     pdf.line(10, 285, 200, 285)
     labels = ["Application No", "Applicant Name", "Mobile", "Date of Birth",
               "Village", "Block", "Bank Account", "IFSC", "Submitted At", "Status"]
-    for label, val in zip(labels, row):
+    for label, key in zip(labels, ACK_FIELDS):
+        val = fields.get(key)
         sval = "" if val is None else str(val)
         pdf.set_font("Helvetica", "", 10)
         pdf.cell(60, 8, label, border=1)
@@ -412,7 +428,7 @@ def status_login():
         cur = conn.cursor()
         cur.execute("SELECT password_hash FROM portal_users WHERE mobile = %s", (mobile,))
         row = cur.fetchone()
-        cur.close(); conn.close()
+        cur.close(); put_db(conn)
         if row and row[0] == hash_password(password):
             session["logged_in"] = True
             session["portal_mobile"] = mobile
@@ -421,7 +437,7 @@ def status_login():
             cur.execute("SELECT id FROM applications WHERE mobile = %s "
                         "ORDER BY submitted_at DESC LIMIT 1", (mobile,))
             r = cur.fetchone()
-            cur.close(); conn.close()
+            cur.close(); put_db(conn)
             if r:
                 return redirect(url_for("view_application", app_id=r[0]))
             flash("No application found for this mobile number.")
@@ -438,7 +454,7 @@ def view_application(app_id):
                 "bank_account, ifsc, status, submitted_at, decided_at "
                 "FROM applications WHERE id = %s", (app_id,))
     row = cur.fetchone()
-    cur.close(); conn.close()
+    cur.close(); put_db(conn)
     if not row:
         abort(404)
     if not can_access_application(row[2], app_id):
@@ -456,20 +472,22 @@ def ack_pdf(app_id):
     cur.execute("SELECT mobile FROM applications WHERE id = %s", (app_id,))
     r = cur.fetchone()
     if not r:
-        cur.close(); conn.close()
+        cur.close(); put_db(conn)
         abort(404)
     if not can_access_application(r[0], app_id):
-        cur.close(); conn.close()
+        cur.close(); put_db(conn)
         if session.get("logged_in"):
             abort(403)
         flash("Please login to download your acknowledgment.")
         return redirect(url_for("status_login"))
     path = os.path.join(UPLOAD_DIR, "ack", "%d.pdf" % app_id)
     if os.path.exists(path):
-        cur.close(); conn.close()
+        cur.close(); put_db(conn)
         return send_file(path, mimetype="application/pdf")
-    data = generate_acknowledgment(cur, app_id)
-    cur.close(); conn.close()
+    # Read fields, release the connection, THEN render (no connection held).
+    fields = fetch_ack_fields(cur, app_id)
+    cur.close(); put_db(conn)
+    data = render_acknowledgment(fields)
     return send_file(io.BytesIO(data), mimetype="application/pdf")
 
 
@@ -492,7 +510,7 @@ def reset_password():
                 conn.commit()
                 send_sms(row[0], "Sewa Setu: your password has been reset to your "
                                  "date of birth (DDMMYYYY).")
-        cur.close(); conn.close()
+        cur.close(); put_db(conn)
         flash("If the mobile number exists, the password has been reset and sent by SMS.")
     return render_template("reset.html")
 
@@ -527,7 +545,7 @@ def admin_dashboard():
     cur.execute("SELECT block, count(*) FROM applications WHERE status = 'PENDING' "
                 "GROUP BY block ORDER BY count(*) DESC")
     by_block = cur.fetchall()
-    cur.close(); conn.close()
+    cur.close(); put_db(conn)
     return render_template("admin_dashboard.html", by_status=by_status,
                            overdue=overdue, by_block=by_block, sla=SLA_DAYS)
 
@@ -545,7 +563,7 @@ def admin_list():
                 "ORDER BY submitted_at ASC LIMIT 50 OFFSET %s",
                 (status, (page - 1) * 50))
     rows = cur.fetchall()
-    cur.close(); conn.close()
+    cur.close(); put_db(conn)
     return render_template("admin_list.html", rows=rows, status=status, page=page)
 
 
@@ -560,7 +578,7 @@ def admin_view(app_id):
                 "status, submitted_at, decided_at, decided_by "
                 "FROM applications WHERE id = %s", (app_id,))
     row = cur.fetchone()
-    cur.close(); conn.close()
+    cur.close(); put_db(conn)
     if not row:
         abort(404)
     return render_template("admin_view.html", a=row, app_id=app_id)
@@ -575,7 +593,7 @@ def admin_approve(app_id):
     cur.execute("UPDATE applications SET status = 'APPROVED', decided_at = %s "
                 "WHERE id = %s", (datetime.now(), app_id))
     conn.commit()
-    cur.close(); conn.close()
+    cur.close(); put_db(conn)
     flash("Application approved.")
     return redirect(url_for("admin_list"))
 
@@ -589,7 +607,7 @@ def admin_reject(app_id):
     cur.execute("UPDATE applications SET status = 'REJECTED', decided_at = %s "
                 "WHERE id = %s", (datetime.now(), app_id))
     conn.commit()
-    cur.close(); conn.close()
+    cur.close(); put_db(conn)
     flash("Application rejected.")
     return redirect(url_for("admin_list"))
 

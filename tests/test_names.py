@@ -57,8 +57,9 @@ def test_acknowledgment_pdf_renders_indic_name(appmod, db):
     aid = insert_application(db, mobile="9000000001", name=name)
     conn = appmod.get_db()
     cur = conn.cursor()
-    pdf = appmod.generate_acknowledgment(cur, aid)
-    cur.close(); conn.close()
+    fields = appmod.fetch_ack_fields(cur, aid)
+    cur.close(); appmod.put_db(conn)
+    pdf = appmod.render_acknowledgment(fields)
     assert pdf[:4] == b"%PDF"
     text = subprocess.run(["pdftotext", "-", "-"], input=pdf,
                           capture_output=True).stdout.decode("utf-8", "replace")
