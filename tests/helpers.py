@@ -42,6 +42,38 @@ def latest_otp(db, mobile):
         return row[0] if row else None
 
 
+def submit_full(client, db, mobile="9000000001", name="Test Citizen",
+                dob="01/01/1960", gender="Male", marital_status="Married",
+                village="Kakotibari", block="Sonari",
+                bank_account="1234567890123", ifsc="SBIN0000001",
+                captcha="anything", husband_name="", husband_employer="",
+                document=("proof.pdf", MINIMAL_PDF)):
+    """Drive the whole citizen journey with the Flask test client and return the
+    final response. OTP is read from the DB (SMS is captured, not delivered)."""
+    import io
+    client.get("/apply")
+    client.post("/apply", data={"mobile": mobile, "captcha": captcha})
+    code = latest_otp(db, mobile)
+    client.post("/verify", data={"otp": code})
+    client.post("/form/1", data={"applicant_name": name, "dob": dob, "gender": gender,
+                                 "marital_status": marital_status,
+                                 "husband_name": husband_name,
+                                 "husband_employer": husband_employer})
+    client.post("/form/2", data={"village": village, "block": block})
+    client.post("/form/3", data={"bank_account": bank_account, "ifsc": ifsc})
+    fname, content = document
+    client.post("/upload", data={"document": (io.BytesIO(content), fname)},
+                content_type="multipart/form-data")
+    return client.post("/declaration", data={"agree": "1"}, follow_redirects=True)
+
+
+def find_by_mobile(db, mobile):
+    with db.cursor() as cur:
+        cur.execute("SELECT id, applicant_name, dob, status FROM applications "
+                    "WHERE mobile=%s ORDER BY id DESC LIMIT 1", (mobile,))
+        return cur.fetchone()
+
+
 def row(db, app_id):
     with db.cursor() as cur:
         cur.execute("SELECT status, decided_at, decided_by, applicant_name, dob "
