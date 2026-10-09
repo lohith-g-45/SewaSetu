@@ -79,6 +79,8 @@ def appmod(monkeypatch):
         return psycopg2.connect(_dsn(TEST_DB))
 
     monkeypatch.setattr(appmod, "get_db", _get_db)
+    # In tests the pool is bypassed; returning a connection just closes it.
+    monkeypatch.setattr(appmod, "put_db", lambda conn: conn and conn.close(), raising=False)
     sent = []
     monkeypatch.setattr(appmod, "send_sms", lambda mobile, text: sent.append((mobile, text)))
     appmod.app.config["TESTING"] = True
