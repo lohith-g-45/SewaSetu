@@ -19,3 +19,29 @@ SQL, UTF-8 column widths) and SQLite would hide them.
 ## D3 — HTTP/behaviour-level tests where possible
 Tests drive the Flask test client or the service functions directly, so they
 survive the service-layer refactor instead of pinning internal structure.
+
+## D4 — Overdue-but-under-60 applications are flagged, never auto-approved
+Options: (a) deem-approve every overdue PENDING row (simplest, matches a naive
+reading of "15 days = approved"), (b) deem-approve only rows that were actually
+eligible (60+) and flag the rest. **Chose (b).** Deemed approval is a legal
+consequence of *eligible* inaction; auto-approving someone who never qualified
+would create wrongful pension entitlements that are hard to claw back. 73 such
+rows are left PENDING and flagged for the DC. Recorded in DATA_REPAIRS.md.
+
+## D5 — Repair name *encoding* only where exactly reversible; flag everything else
+Options: (a) best-effort "clean up" all odd-looking names, (b) repair only
+mojibake that round-trips exactly, flag all truncation for human
+re-verification, never invent. **Chose (b).** A pension record's name must be
+trustworthy; guessing a truncated name risks paying the wrong person or failing
+KYC. 60 mojibake rows are repaired (the latin-1→utf-8 reversal re-encodes to the
+exact stored bytes); 435 truncated rows are flagged, unchanged. No name is
+invented. Recorded in DATA_REPAIRS.md.
+
+## D6 — Per-mobile rate limits in the app; per-IP limiting at the proxy
+Options: (a) implement per-IP limiting inside Flask, (b) keep per-mobile/per-OTP
+limits in the app and let the reverse proxy (Caddy) own per-IP limits. **Chose
+(b).** The app sits behind a proxy, so the client IP it sees is the proxy's; IP
+limiting belongs where the real client IP is known. The app enforces the limits
+tied to identity it *does* own (per-mobile OTP sends, per-account login
+attempts/lockout). Per-IP limits must be generous enough not to block a
+legitimate month-end spike from a shared CSC/kiosk IP.
