@@ -232,13 +232,38 @@ def _ensure_pool():
     return _POOL
 
 
-def get_db():
-    return _ensure_pool().getconn()
+def get_db(timeout=5.0, interval=0.01):
+    """Check out a pooled connection, waiting up to ``timeout`` seconds for one
+    to free up. This turns the bounded pool into a queue: a month-end surge
+    beyond the pool size waits briefly instead of erroring, while Postgres never
+    sees more than ``DB_POOL_MAX`` connections per worker."""
+    import time as _time
+    from psycopg2.pool import PoolError
+    pool = _ensure_pool()
+    deadline = _time.time() + timeout
+    while True:
+        try:
+            return pool.getconn()
+        except PoolError:
+            if _time.time() >= deadline:
+                raise
+            _time.sleep(interval)
 
 
 def put_db(conn):
-    if conn is not None and _POOL is not None:
+    if conn is None or _POOL is None:
+        return
+    from psycopg2.pool import PoolError
+    try:
         _POOL.putconn(conn)
+    except PoolError:
+        # Under heavy churn ThreadedConnectionPool can lose track of a
+        # connection's bookkeeping. Never let that surface as a request error:
+        # close the connection ourselves so it is not leaked.
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def sla_days():
