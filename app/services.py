@@ -7,10 +7,31 @@ exist in exactly one place. Dependency-light on purpose: no Flask import, so a
 cron job or an MCP server can use it directly.
 """
 import os
+import re
+import unicodedata
 import configparser
 from datetime import datetime, timedelta, timezone
 
 import psycopg2
+
+# Longest applicant name we store; fits the applications.applicant_name
+# VARCHAR(100) column. Counted in characters, not bytes.
+NAME_MAXLEN = 100
+
+
+def sanitize_name(value, maxlen=NAME_MAXLEN):
+    """Clean a free-text name WITHOUT corrupting multi-byte scripts.
+
+    The old sanitize() sliced UTF-8 *bytes* to 20, cutting Assamese/Bengali
+    names mid-character (-> U+FFFD / "?") and Latin names at 20 chars. This
+    trims and collapses whitespace, NFC-normalises, and truncates by
+    characters, so Indic names survive intact.
+    """
+    if value is None:
+        return ""
+    value = unicodedata.normalize("NFC", str(value)).strip()
+    value = re.sub(r"\s+", " ", value)
+    return value[:maxlen]
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 

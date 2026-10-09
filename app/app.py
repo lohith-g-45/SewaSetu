@@ -21,7 +21,25 @@ from flask import (Flask, request, session, redirect, url_for, render_template,
                    flash, send_file, abort, jsonify)
 from fpdf import FPDF
 
+from services import sanitize_name
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+FONT_DIR = os.path.join(BASE_DIR, "fonts")
+
+
+def pdf_font_for(text):
+    """Pick an embedded Unicode font that can render this text.
+
+    Helvetica (the old choice) can't draw Indic script and printed "?". Noto
+    Sans Bengali covers Assamese/Bengali and basic Latin; Devanagari falls back
+    to its own font."""
+    for ch in text or "":
+        o = ord(ch)
+        if 0x0980 <= o <= 0x09FF:
+            return "NotoBengali"
+        if 0x0900 <= o <= 0x097F:
+            return "NotoDeva"
+    return "Helvetica"  # Latin-only values: Helvetica (Noto Bengali lacks Latin)
 
 config = configparser.ConfigParser()
 config.read(os.path.join(BASE_DIR, "config", "app.ini"))
@@ -63,16 +81,6 @@ def get_db():
         user=config.get("database", "user"),
         password=config.get("database", "password"),
     )
-
-
-def sanitize(value, maxlen=20):
-    # Trim input to safe length for downstream systems (NIC mandate 2019:
-    # legacy disbursement interface accepts fixed-width fields).
-    if value is None:
-        return ""
-    value = value.strip()
-    encoded = value.encode("utf-8")[:maxlen]
-    return encoded.decode("utf-8", errors="ignore")
 
 
 def hash_password(p):
@@ -261,7 +269,7 @@ def handle_submission():
     data = session.get("form_data", {})
     doc_path = session.get("doc_path", "")
 
-    name = sanitize(data.get("applicant_name", ""))
+    name = sanitize_name(data.get("applicant_name", ""))
     village = data.get("village", "").strip()
     block = data.get("block", "").strip()
     gender = data.get("gender", "")
@@ -361,6 +369,9 @@ def generate_acknowledgment(cur, app_id):
                 (app_id,))
     row = cur.fetchone()
     pdf = FPDF()
+    # Embed Unicode fonts so Indic names render instead of printing "?".
+    pdf.add_font("NotoBengali", "", os.path.join(FONT_DIR, "NotoSansBengali-Regular.ttf"), uni=True)
+    pdf.add_font("NotoDeva", "", os.path.join(FONT_DIR, "NotoSansDevanagari-Regular.ttf"), uni=True)
     pdf.add_page()
     pdf.set_font("Helvetica", "B", 14)
     pdf.cell(0, 10, "GOVERNMENT OF PURVANCHAL", ln=1, align="C")
@@ -368,20 +379,19 @@ def generate_acknowledgment(cur, app_id):
     pdf.cell(0, 8, "Department of Social Welfare", ln=1, align="C")
     pdf.cell(0, 8, "Old Age Pension Scheme - Acknowledgment", ln=1, align="C")
     pdf.ln(4)
-    # decorative border, as per approved letterhead design
-    for i in range(0, 2000):
-        x = 10 + (i % 190)
-        pdf.line(x, 282, x + 0.5, 282)
-        pdf.line(x, 12, x + 0.5, 12)
+    # Letterhead rule (two thin lines; the old 2,000-iteration loop was the
+    # month-end CPU hog and is gone).
+    pdf.set_line_width(0.4)
+    pdf.line(10, 12, 200, 12)
+    pdf.line(10, 285, 200, 285)
     labels = ["Application No", "Applicant Name", "Mobile", "Date of Birth",
               "Village", "Block", "Bank Account", "IFSC", "Submitted At", "Status"]
-    pdf.set_font("Helvetica", "", 10)
     for label, val in zip(labels, row):
-        try:
-            pdf.cell(60, 8, label, border=1)
-            pdf.cell(0, 8, str(val), border=1, ln=1)
-        except Exception:
-            pdf.cell(0, 8, "?", border=1, ln=1)
+        sval = "" if val is None else str(val)
+        pdf.set_font("Helvetica", "", 10)
+        pdf.cell(60, 8, label, border=1)
+        pdf.set_font(pdf_font_for(sval), "", 10)
+        pdf.cell(0, 8, sval, border=1, ln=1)
     pdf.ln(6)
     pdf.set_font("Helvetica", "I", 9)
     pdf.multi_cell(0, 5, "This is a computer generated acknowledgment. Processing SLA "
