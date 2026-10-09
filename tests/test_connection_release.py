@@ -75,3 +75,24 @@ def test_get_db_gives_up_after_timeout(monkeypatch):
     monkeypatch.setattr(services, "_ensure_pool", lambda: AlwaysBusy())
     with pytest.raises(PoolError):
         services.get_db(timeout=0.2, interval=0.02)
+
+
+def test_put_db_tolerates_pool_bookkeeping_error(monkeypatch):
+    """A pool bookkeeping hiccup under churn must never become a citizen 500:
+    put_db swallows it and closes the connection instead of raising."""
+    import services
+    from psycopg2.pool import PoolError
+
+    closed = {"v": False}
+
+    class Conn:
+        def close(self):
+            closed["v"] = True
+
+    class Pool:
+        def putconn(self, conn):
+            raise PoolError("trying to put unkeyed connection")
+
+    monkeypatch.setattr(services, "_POOL", Pool())
+    services.put_db(Conn())  # must not raise
+    assert closed["v"] is True
