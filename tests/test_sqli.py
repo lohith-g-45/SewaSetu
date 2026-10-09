@@ -16,7 +16,7 @@ def _hashes(db):
 def test_quote_payload_does_not_500(client, db):
     make_portal_user_legacy(db, "9000000001", "01011960")
     r = client.post("/status/reset", data={"mobile": "9')--"})
-    assert r.status_code == 200
+    assert r.status_code != 500  # redirects to the OTP step; never a SQL error
 
 
 def test_boolean_injection_does_not_touch_other_accounts(client, db):

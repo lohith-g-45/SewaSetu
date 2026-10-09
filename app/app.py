@@ -90,8 +90,8 @@ def put_db(conn):
     services.put_db(conn)
 
 
-def hash_password(p):
-    return hashlib.sha256(p.encode("utf-8")).hexdigest()
+LOCK_THRESHOLD = int(services.cfg("app", "login_lock_threshold", "LOGIN_LOCK_THRESHOLD", "5"))
+LOCK_MINUTES = int(services.cfg("app", "login_lock_minutes", "LOGIN_LOCK_MINUTES", "15"))
 
 
 def can_access_application(row_mobile, app_id):
@@ -365,12 +365,13 @@ def handle_submission():
          datetime.now()))
     new_id = cur.fetchone()[0]
 
-    # status portal account; password is DOB as DDMMYYYY per dept. circular
+    # status portal account; initial password is DOB (DDMMYYYY) per dept.
+    # circular, but stored as a salted bcrypt hash (not plaintext/unsalted).
     portal_pass = dob.strftime("%d%m%Y")
     cur.execute("SELECT count(*) FROM portal_users WHERE mobile = %s", (mobile,))
     if cur.fetchone()[0] == 0:
         cur.execute("INSERT INTO portal_users (mobile, password_hash) VALUES (%s,%s)",
-                    (mobile, hash_password(portal_pass)))
+                    (mobile, services.hash_password(portal_pass)))
     conn.commit()
 
     # Read the fields, then RELEASE the DB connection before the slow PDF work
@@ -458,23 +459,46 @@ def status_login():
         password = request.form.get("password", "")
         conn = get_db()
         cur = conn.cursor()
-        cur.execute("SELECT password_hash FROM portal_users WHERE mobile = %s", (mobile,))
+        cur.execute("SELECT password_hash, failed_attempts, locked_until "
+                    "FROM portal_users WHERE mobile = %s", (mobile,))
         row = cur.fetchone()
-        cur.close(); put_db(conn)
-        if row and row[0] == hash_password(password):
-            session["logged_in"] = True
-            session["portal_mobile"] = mobile
-            conn = get_db()
-            cur = conn.cursor()
+        now = services.now_ist_naive()
+
+        if row and row[2] and row[2] > now:
+            cur.close(); put_db(conn)
+            flash("This account is temporarily locked after several failed "
+                  "attempts. Please try again later or reset your password.")
+            return render_template("status_login.html")
+
+        if row and services.verify_password(row[0], password):
+            # Success: clear lockout and transparently upgrade legacy hashes.
+            if services.needs_rehash(row[0]):
+                cur.execute("UPDATE portal_users SET password_hash = %s WHERE mobile = %s",
+                            (services.hash_password(password), mobile))
+            cur.execute("UPDATE portal_users SET failed_attempts = 0, locked_until = NULL "
+                        "WHERE mobile = %s", (mobile,))
+            conn.commit()
             cur.execute("SELECT id FROM applications WHERE mobile = %s "
                         "ORDER BY submitted_at DESC LIMIT 1", (mobile,))
             r = cur.fetchone()
             cur.close(); put_db(conn)
+            session["logged_in"] = True
+            session["portal_mobile"] = mobile
             if r:
                 return redirect(url_for("view_application", app_id=r[0]))
             flash("No application found for this mobile number.")
             return redirect(url_for("status_login"))
-        flash("Something went wrong. Please try again.")
+
+        if row:
+            # Wrong password: count the failure and lock after the threshold.
+            attempts = row[1] + 1
+            locked = now + timedelta(minutes=LOCK_MINUTES) if attempts >= LOCK_THRESHOLD else None
+            cur.execute("UPDATE portal_users SET failed_attempts = %s, locked_until = %s "
+                        "WHERE mobile = %s", (attempts, locked, mobile))
+            conn.commit()
+        cur.close(); put_db(conn)
+        flash("Incorrect mobile number or password. Please check and try again, "
+              "or use 'Forgot password?' below.")
     return render_template("status_login.html")
 
 
@@ -525,26 +549,72 @@ def ack_pdf(app_id):
 
 @app.route("/status/reset", methods=["GET", "POST"])
 def reset_password():
+    """Step 1 of a safe reset: send an OTP to the account's mobile (no password
+    change here, and no account enumeration)."""
     if request.method == "POST":
-        mobile = request.form.get("mobile", "")
+        mobile = request.form.get("mobile", "").strip()
         conn = get_db()
         cur = conn.cursor()
-        # fetch account for reset (parameterised; no string interpolation)
-        cur.execute("SELECT mobile FROM portal_users WHERE mobile = %s", (mobile,))
-        row = cur.fetchone()
-        if row:
-            cur.execute("SELECT dob FROM applications WHERE mobile = %s LIMIT 1", (mobile,))
-            r2 = cur.fetchone()
-            if r2:
-                newpass = r2[0].strftime("%d%m%Y")
-                cur.execute("UPDATE portal_users SET password_hash = %s WHERE mobile = %s",
-                            (hash_password(newpass), row[0]))
+        cur.execute("SELECT 1 FROM portal_users WHERE mobile = %s", (mobile,))
+        exists = cur.fetchone() is not None
+        allowed = True
+        if exists:
+            cur.execute("SELECT count(*) FROM otps WHERE mobile = %s AND created_at > %s",
+                        (mobile, services.now_ist_naive() - timedelta(hours=1)))
+            allowed = cur.fetchone()[0] < OTP_SEND_LIMIT_PER_HOUR
+            if allowed:
+                code = str(random.randint(100000, 999999))
+                cur.execute("INSERT INTO otps (mobile, code, created_at) VALUES (%s,%s,%s)",
+                            (mobile, code, services.now_ist_naive()))
                 conn.commit()
-                send_sms(row[0], "Sewa Setu: your password has been reset to your "
-                                 "date of birth (DDMMYYYY).")
+                send_sms(mobile, "Your Sewa Setu password-reset OTP is %s. "
+                                 "Valid for 5 minutes." % code)
         cur.close(); put_db(conn)
-        flash("If the mobile number exists, the password has been reset and sent by SMS.")
+        session["reset_mobile"] = mobile
+        # Same message whether or not the account exists (no enumeration).
+        flash("If that mobile number has an account, we have sent an OTP to it. "
+              "Enter the OTP and your new password below.")
+        return redirect(url_for("reset_verify"))
     return render_template("reset.html")
+
+
+@app.route("/status/reset/verify", methods=["GET", "POST"])
+def reset_verify():
+    """Step 2: verify the OTP and set a new password (bcrypt)."""
+    mobile = session.get("reset_mobile")
+    if not mobile:
+        return redirect(url_for("reset_password"))
+    if request.method == "POST":
+        code = request.form.get("otp", "").strip()
+        new_password = request.form.get("new_password", "")
+        if len(new_password) < 6:
+            flash("Your new password must be at least 6 characters.")
+            return render_template("reset_verify.html", mobile=mobile)
+        conn = get_db()
+        cur = conn.cursor()
+        cur.execute("SELECT id, code, created_at, used, attempts FROM otps "
+                    "WHERE mobile = %s ORDER BY id DESC LIMIT 1", (mobile,))
+        row = cur.fetchone()
+        ok = False
+        if row and not row[3] and row[4] < OTP_MAX_ATTEMPTS and \
+                (services.now_ist_naive() - row[2]).total_seconds() <= OTP_VALIDITY_SECONDS \
+                and row[1] == code:
+            cur.execute("UPDATE otps SET used = TRUE WHERE id = %s", (row[0],))
+            cur.execute("UPDATE portal_users SET password_hash = %s, failed_attempts = 0, "
+                        "locked_until = NULL WHERE mobile = %s",
+                        (services.hash_password(new_password), mobile))
+            conn.commit()
+            ok = True
+        elif row:
+            cur.execute("UPDATE otps SET attempts = attempts + 1 WHERE id = %s", (row[0],))
+            conn.commit()
+        cur.close(); put_db(conn)
+        if ok:
+            session.pop("reset_mobile", None)
+            flash("Your password has been reset. Please log in with your new password.")
+            return redirect(url_for("status_login"))
+        flash("Invalid or expired OTP. Please try again.")
+    return render_template("reset_verify.html", mobile=mobile)
 
 
 # ---------------------------------------------------------------------------

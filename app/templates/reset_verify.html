@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Reset Password</h2>
+<p class="note">We have sent an OTP to your registered mobile number. Enter it
+below along with a new password.</p>
+<form method="post">
+  <label>OTP</label>
+  <input type="text" name="otp" maxlength="6" style="max-width:160px">
+  <label>New Password (at least 6 characters)</label>
+  <input type="password" name="new_password">
+  <p><button class="btn" type="submit">Set New Password</button></p>
+</form>
+<p class="note"><a href="/status/reset">Didn't get an OTP? Request again</a></p>
+{% endblock %}

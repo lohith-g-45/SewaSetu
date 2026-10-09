@@ -8,15 +8,46 @@ cron job or an MCP server can use it directly.
 """
 import os
 import re
+import hashlib
 import unicodedata
 import configparser
 from datetime import datetime, timedelta, timezone
 
+import bcrypt
 import psycopg2
 
 # Longest applicant name we store; fits the applications.applicant_name
 # VARCHAR(100) column. Counted in characters, not bytes.
 NAME_MAXLEN = 100
+
+
+def hash_password(password):
+    """Salted bcrypt hash for new/updated passwords."""
+    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("ascii")
+
+
+def _is_bcrypt(stored):
+    return bool(stored) and stored.startswith(("$2a$", "$2b$", "$2y$"))
+
+
+def verify_password(stored, password):
+    """Verify against a bcrypt hash or a legacy unsalted SHA-256 hex digest.
+
+    Keeps pre-existing citizens (password = DOB, SHA-256) able to log in while
+    we migrate them to bcrypt on their next successful login."""
+    if not stored:
+        return False
+    if _is_bcrypt(stored):
+        try:
+            return bcrypt.checkpw(password.encode("utf-8"), stored.encode("ascii"))
+        except ValueError:
+            return False
+    return hashlib.sha256(password.encode("utf-8")).hexdigest() == stored
+
+
+def needs_rehash(stored):
+    """True if the stored hash is the legacy (unsalted SHA-256) form."""
+    return not _is_bcrypt(stored)
 
 
 def parse_dob(raw):
