@@ -33,6 +33,14 @@ def _dsn(dbname):
     return _BASE + " dbname=" + dbname
 
 
+# Set env BEFORE any test module imports `app` (which reads config at import).
+os.environ["DATABASE_URL"] = _dsn(TEST_DB)
+os.environ["SECRET_KEY"] = "test-secret-key"
+os.environ["ADMIN_USERNAME"] = "admin"
+os.environ["ADMIN_PASSWORD"] = "test-admin-pass"
+os.environ.setdefault("UPLOAD_DIR", tempfile.mkdtemp(prefix="sewasetu-test-uploads-"))
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _create_test_db():
     admin = psycopg2.connect(_dsn("postgres"))
@@ -50,12 +58,6 @@ def _create_test_db():
         for mig in sorted((APP_DIR / "migrations").glob("*.sql")):
             cur.execute(mig.read_text())
     conn.close()
-    # Expose the DSN and non-DB config so the app under test is fully env-driven.
-    os.environ["DATABASE_URL"] = _dsn(TEST_DB)
-    os.environ["SECRET_KEY"] = "test-secret-key"
-    os.environ["ADMIN_USERNAME"] = "admin"
-    os.environ["ADMIN_PASSWORD"] = "test-admin-pass"
-    os.environ["UPLOAD_DIR"] = tempfile.mkdtemp(prefix="sewasetu-test-uploads-")
     yield
     shutil.rmtree(os.environ["UPLOAD_DIR"], ignore_errors=True)
 

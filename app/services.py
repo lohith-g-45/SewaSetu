@@ -146,6 +146,25 @@ def sla_days():
     return int(cfg("pension", "sla_days", "SLA_DAYS", "15"))
 
 
+def session_lifetime():
+    # Long enough for an elderly user to complete the multi-step form.
+    return int(cfg("app", "session_lifetime", "SESSION_LIFETIME", "3600"))
+
+
+def scheme_deadline():
+    """The application window close instant, timezone-aware in IST.
+
+    Config gives a date (YYYY-MM-DD) for the last day the window is open; the
+    window closes at midnight IST at the END of that day. A legacy
+    'YYYY-MM-DD HH:MM' value is still accepted (interpreted in IST)."""
+    raw = cfg("pension", "scheme_deadline", "SCHEME_DEADLINE", "2026-10-31").strip()
+    try:
+        d = datetime.strptime(raw, "%Y-%m-%d").date()
+        return datetime(d.year, d.month, d.day, tzinfo=IST) + timedelta(days=1)
+    except ValueError:
+        return datetime.strptime(raw, "%Y-%m-%d %H:%M").replace(tzinfo=IST)
+
+
 # ---------------------------------------------------------------------------
 # RTPS deemed approval (top-5 #1)
 # ---------------------------------------------------------------------------

@@ -10,6 +10,7 @@ Maintenance contract ended 31/01/2026.
 import os
 import io
 import csv
+import hmac
 import random
 import hashlib
 import configparser
@@ -46,19 +47,21 @@ config = configparser.ConfigParser()
 config.read(os.path.join(BASE_DIR, "config", "app.ini"))
 
 app = Flask(__name__)
-app.secret_key = config.get("app", "secret_key")
-app.config["PERMANENT_SESSION_LIFETIME"] = 300
+# Secrets come from the environment; the committed ini holds none. In dev with
+# no SECRET_KEY set, fall back to a random key (sessions won't survive restart).
+app.secret_key = services.cfg("app", "secret_key", "SECRET_KEY") or os.urandom(32).hex()
+app.config["PERMANENT_SESSION_LIFETIME"] = services.session_lifetime()
 
-ADMIN_USERNAME = "admin"
-ADMIN_PASSWORD = "sewasetu@123"
+ADMIN_USERNAME = services.cfg("app", "admin_username", "ADMIN_USERNAME", "admin")
+# No default: if ADMIN_PASSWORD is unset, admin login is disabled (no backdoor).
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD")
 
-SMS_GATEWAY_URL = config.get("app", "sms_gateway_url")
-OTP_VALIDITY_SECONDS = config.getint("app", "otp_validity_seconds")
-UPLOAD_DIR = config.get("app", "upload_dir")
-SCHEME_DEADLINE = datetime.strptime(config.get("pension", "scheme_deadline"),
-                                    "%Y-%m-%d %H:%M")
-MIN_AGE = config.getint("pension", "min_age")
-SLA_DAYS = config.getint("pension", "sla_days")
+SMS_GATEWAY_URL = services.cfg("app", "sms_gateway_url", "SMS_GATEWAY_URL", "http://smsgw:8025")
+OTP_VALIDITY_SECONDS = int(services.cfg("app", "otp_validity_seconds", "OTP_VALIDITY_SECONDS", "300"))
+UPLOAD_DIR = services.cfg("app", "upload_dir", "UPLOAD_DIR", "/var/sewasetu/uploads")
+SCHEME_DEADLINE = services.scheme_deadline()
+MIN_AGE = int(services.cfg("pension", "min_age", "MIN_AGE", "60"))
+SLA_DAYS = services.sla_days()
 
 BLOCKS = ["Sonari", "Rajapara", "Dhemaji Pathar", "Borgaon", "Namti", "Khelua"]
 
@@ -107,7 +110,7 @@ def send_sms(mobile, text):
 
 
 def deadline_remaining():
-    delta = SCHEME_DEADLINE - datetime.now()
+    delta = SCHEME_DEADLINE - services.now_ist()
     if delta.total_seconds() <= 0:
         return None
     return int(delta.total_seconds() // 3600)
@@ -303,7 +306,7 @@ def handle_submission():
               "date of application." % MIN_AGE)
         return redirect(url_for("form_step", step=1))
 
-    if datetime.now() > SCHEME_DEADLINE:
+    if services.now_ist() > SCHEME_DEADLINE:
         flash("The application deadline has passed.")
         return redirect(url_for("index"))
 
@@ -519,8 +522,10 @@ def reset_password():
 @app.route("/admin", methods=["GET", "POST"])
 def admin_login():
     if request.method == "POST":
-        if (request.form.get("username") == ADMIN_USERNAME and
-                request.form.get("password") == ADMIN_PASSWORD):
+        user = request.form.get("username", "")
+        pw = request.form.get("password", "")
+        if ADMIN_PASSWORD and user == ADMIN_USERNAME and \
+                hmac.compare_digest(pw, ADMIN_PASSWORD):
             session["logged_in"] = True
             session["admin"] = True
             return redirect(url_for("admin_dashboard"))
