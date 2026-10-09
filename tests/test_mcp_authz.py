@@ -84,3 +84,18 @@ def test_admin_token_can_approve_and_is_audited(db):
         cur.execute("SELECT count(*) FROM audit_log WHERE application_id=%s "
                     "AND action='APPROVED'", (aid,))
         assert cur.fetchone()[0] == 1
+
+
+def test_logged_in_citizen_gets_working_mcp_token(client):
+    with client.session_transaction() as s:
+        s["logged_in"] = True
+        s["portal_mobile"] = "9000000001"
+    r = client.get("/account/mcp-token")
+    assert r.status_code == 200
+    tok = r.get_json()["token"]
+    assert services.verify_citizen_token(tok) == "9000000001"
+
+
+def test_anonymous_cannot_get_mcp_token(client):
+    r = client.get("/account/mcp-token")
+    assert r.status_code != 200  # must be redirected to login, never a token
