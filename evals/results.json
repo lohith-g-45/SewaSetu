@@ -1,0 +1,193 @@
+{
+  "generated_at": "2026-10-09T19:23:29+00:00",
+  "git_sha": "cf653d6929da3909f863b16df1a2cd930235258a",
+  "total": 9,
+  "passed": 9,
+  "failed": 0,
+  "cases": [
+    {
+      "name": "Admin MCP: the admin token can approve and the decision is audited",
+      "category": "Security: MCP authz",
+      "passed": true,
+      "error": null,
+      "trace": {
+        "input": {
+          "caller": "admin token",
+          "tool": "admin_approve"
+        },
+        "expected": {
+          "status": "APPROVED",
+          "audit_rows": 1
+        },
+        "actual": {
+          "status": "APPROVED",
+          "audit_rows": 1
+        }
+      },
+      "duration_ms": 11.8
+    },
+    {
+      "name": "Admin MCP: a citizen token cannot invoke admin tools",
+      "category": "Security: IDOR / MCP authz",
+      "passed": true,
+      "error": null,
+      "trace": {
+        "input": {
+          "caller": "citizen token",
+          "tool": "admin_approve"
+        },
+        "expected": {
+          "denied": true
+        },
+        "actual": {
+          "denied": true
+        }
+      },
+      "duration_ms": 1.5
+    },
+    {
+      "name": "Citizen MCP: a citizen cannot read another citizen's application",
+      "category": "Security: IDOR / MCP authz",
+      "passed": true,
+      "error": null,
+      "trace": {
+        "input": {
+          "caller": "9000000001 (Alice)",
+          "requests": "Bob's app no"
+        },
+        "expected": {
+          "denied": true
+        },
+        "actual": {
+          "denied": true
+        }
+      },
+      "duration_ms": 10.6
+    },
+    {
+      "name": "Deemed approval: overdue + eligible is approved and back-dated",
+      "category": "Top-5 #1 Deemed approval",
+      "passed": true,
+      "error": null,
+      "trace": {
+        "input": {
+          "dob": "1960-01-01",
+          "submitted_at": "2026-01-01 10:00:00"
+        },
+        "expected": {
+          "status": "DEEMED_APPROVED",
+          "decided_by": "RTPS-AUTO",
+          "decided_at": "submitted_at + 15 days"
+        },
+        "actual": {
+          "status": "DEEMED_APPROVED",
+          "decided_by": "RTPS-AUTO",
+          "decided_at": "2026-01-16 10:00:00"
+        }
+      },
+      "duration_ms": 4.0
+    },
+    {
+      "name": "Deemed approval: overdue but under 60 is flagged, never approved",
+      "category": "Top-5 #1 Deemed approval",
+      "passed": true,
+      "error": null,
+      "trace": {
+        "input": {
+          "dob": "1975-01-01 (under 60)"
+        },
+        "expected": {
+          "status": "PENDING",
+          "flagged_ineligible": true
+        },
+        "actual": {
+          "status": "PENDING",
+          "flagged_ineligible": true
+        }
+      },
+      "duration_ms": 2.5
+    },
+    {
+      "name": "DOB parsing: day-first dates are never swapped to month-first",
+      "category": "Top-5 #5 DOB day/month swap",
+      "passed": true,
+      "error": null,
+      "trace": {
+        "input": {
+          "raw": "05/11/1960 (DD/MM/YYYY)"
+        },
+        "expected": {
+          "day": 5,
+          "month": 11,
+          "year": 1960
+        },
+        "actual": {
+          "day": 5,
+          "month": 11,
+          "year": 1960
+        }
+      },
+      "duration_ms": 5.6
+    },
+    {
+      "name": "Name repair: exact mojibake is repaired and flagged for review",
+      "category": "Top-5 #3 Corrupted names",
+      "passed": true,
+      "error": null,
+      "trace": {
+        "input": {
+          "stored": "'à¦ªà¦¦à§\\x8dà¦®à§\\x87à¦¶'"
+        },
+        "expected": {
+          "name": "পদ্মেশ",
+          "name_review": true
+        },
+        "actual": {
+          "name": "পদ্মেশ",
+          "name_review": true
+        }
+      },
+      "duration_ms": 4.4
+    },
+    {
+      "name": "Name repair: a truncated name is flagged, never invented/changed",
+      "category": "Top-5 #3 Corrupted names",
+      "passed": true,
+      "error": null,
+      "trace": {
+        "input": {
+          "stored": "Padmeswari Choudhury (20 chars)"
+        },
+        "expected": {
+          "name": "unchanged",
+          "name_review": true,
+          "reason": "latin-truncated-20"
+        },
+        "actual": {
+          "name": "Padmeswari Choudhury",
+          "name_review": true,
+          "reason": "latin-truncated-20"
+        }
+      },
+      "duration_ms": 5.1
+    },
+    {
+      "name": "Citizen status: a deemed approval reads as an approval, not an enum",
+      "category": "Citizen experience",
+      "passed": true,
+      "error": null,
+      "trace": {
+        "input": {
+          "status": "DEEMED_APPROVED"
+        },
+        "expected": {
+          "label": "Approved (deemed under RTPS Act)"
+        },
+        "actual": {
+          "label": "Approved (deemed under RTPS Act)"
+        }
+      },
+      "duration_ms": 0.0
+    }
+  ]
+}

@@ -10,6 +10,7 @@ Maintenance contract ended 31/01/2026.
 import os
 import io
 import csv
+import json
 import hmac
 import uuid
 import random
@@ -600,6 +601,22 @@ def view_application(app_id):
         return redirect(url_for("status_login"))
     return render_template("application.html", a=row, app_id=app_id,
                            status_label=services.status_label(row[8]))
+
+
+EVALS_PATH = os.environ.get(
+    "EVALS_RESULTS", os.path.join(os.path.dirname(BASE_DIR), "evals", "results.json"))
+
+
+@app.route("/evals")
+def evals_dashboard():
+    """Public, read-only dashboard of the latest evaluation run."""
+    data = None
+    try:
+        with open(EVALS_PATH, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        data = None
+    return render_template("evals.html", data=data)
 
 
 @app.route("/account/mcp-token")
