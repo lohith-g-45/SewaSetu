@@ -79,6 +79,18 @@ def hash_password(p):
     return hashlib.sha256(p.encode("utf-8")).hexdigest()
 
 
+def can_access_application(row_mobile, app_id):
+    """A citizen may see only their own application; admins see all; a
+    just-submitted applicant may fetch their own receipt via a session grant."""
+    if session.get("admin"):
+        return True
+    if session.get("portal_mobile") and session.get("portal_mobile") == row_mobile:
+        return True
+    if app_id in session.get("owned_app_ids", []):
+        return True
+    return False
+
+
 def send_sms(mobile, text):
     try:
         requests.post(SMS_GATEWAY_URL + "/api/send",
@@ -333,6 +345,11 @@ def handle_submission():
     session.pop("form_data", None)
     session.pop("doc_path", None)
     session.pop("verified_mobile", None)
+    # Let the applicant download their own receipt from the confirmation page
+    # before logging in, without exposing it to anyone else.
+    owned = session.get("owned_app_ids", [])
+    owned.append(new_id)
+    session["owned_app_ids"] = owned
     send_sms(mobile, "Sewa Setu: application %s received. Track at the status portal "
                      "with mobile no. and password (DOB as DDMMYYYY)." % app_no)
     return render_template("confirmation.html", app_no=app_no, app_id=new_id)
@@ -405,9 +422,6 @@ def status_login():
 
 @app.route("/application/<int:app_id>")
 def view_application(app_id):
-    if not session.get("logged_in"):
-        flash("Please login to view application status.")
-        return redirect(url_for("status_login"))
     conn = get_db()
     cur = conn.cursor()
     cur.execute("SELECT application_no, applicant_name, mobile, dob, village, block, "
@@ -417,23 +431,36 @@ def view_application(app_id):
     cur.close(); conn.close()
     if not row:
         abort(404)
+    if not can_access_application(row[2], app_id):
+        if session.get("logged_in"):
+            abort(403)
+        flash("Please login to view application status.")
+        return redirect(url_for("status_login"))
     return render_template("application.html", a=row, app_id=app_id)
 
 
 @app.route("/ack/<int:app_id>.pdf")
 def ack_pdf(app_id):
-    path = os.path.join(UPLOAD_DIR, "ack", "%d.pdf" % app_id)
-    if not os.path.exists(path):
-        conn = get_db()
-        cur = conn.cursor()
-        cur.execute("SELECT id FROM applications WHERE id = %s", (app_id,))
-        if not cur.fetchone():
-            cur.close(); conn.close()
-            abort(404)
-        data = generate_acknowledgment(cur, app_id)
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("SELECT mobile FROM applications WHERE id = %s", (app_id,))
+    r = cur.fetchone()
+    if not r:
         cur.close(); conn.close()
-        return send_file(io.BytesIO(data), mimetype="application/pdf")
-    return send_file(path, mimetype="application/pdf")
+        abort(404)
+    if not can_access_application(r[0], app_id):
+        cur.close(); conn.close()
+        if session.get("logged_in"):
+            abort(403)
+        flash("Please login to download your acknowledgment.")
+        return redirect(url_for("status_login"))
+    path = os.path.join(UPLOAD_DIR, "ack", "%d.pdf" % app_id)
+    if os.path.exists(path):
+        cur.close(); conn.close()
+        return send_file(path, mimetype="application/pdf")
+    data = generate_acknowledgment(cur, app_id)
+    cur.close(); conn.close()
+    return send_file(io.BytesIO(data), mimetype="application/pdf")
 
 
 @app.route("/status/reset", methods=["GET", "POST"])
