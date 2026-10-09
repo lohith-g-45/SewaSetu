@@ -37,6 +37,14 @@ KYC. 60 mojibake rows are repaired (the latin-1→utf-8 reversal re-encodes to t
 exact stored bytes); 435 truncated rows are flagged, unchanged. No name is
 invented. Recorded in DATA_REPAIRS.md.
 
+## D7 — Under a surge, wait briefly for a connection instead of erroring
+Options: (a) fixed pool that raises when exhausted, (b) a pool that queues —
+`get_db` waits up to a few seconds for a free connection, and `put_db` never
+turns a pool bookkeeping hiccup into a 500. **Chose (b).** Measured under a
+month-end surge (see LOAD_TEST.md): error rate fell from 2.06% to 0% and
+throughput rose 41%, at the cost of slightly higher p99 latency. A citizen
+waiting a few hundred ms beats an outage.
+
 ## D6 — Per-mobile rate limits in the app; per-IP limiting at the proxy
 Options: (a) implement per-IP limiting inside Flask, (b) keep per-mobile/per-OTP
 limits in the app and let the reverse proxy (Caddy) own per-IP limits. **Chose
