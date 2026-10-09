@@ -153,6 +153,42 @@ def about():
     return render_template("about.html")
 
 
+@app.route("/contact")
+def contact():
+    return render_template("info.html", title="Contact Us", paras=[
+        "Department of Social Welfare, Government of Purvanchal, Sonapur District "
+        "Office, Sonapur.",
+        "For help with your application, visit your nearest Block Development "
+        "Office, or call the pension help desk on 1800-000-000 (toll free, "
+        "Monday to Saturday, 10am to 5pm).",
+        "You can check your application status any time on the Status Portal "
+        "using your mobile number."])
+
+
+@app.route("/grievance")
+def grievance():
+    return render_template("info.html", title="Grievance Cell", paras=[
+        "If your application has not been decided within the 15-day statutory "
+        "period under the Right to Public Services Act, it stands approved "
+        "automatically, and you may raise a grievance if it is not shown as "
+        "approved.",
+        "To file a grievance, visit your Block Development Office with your "
+        "application number, or call the help desk on 1800-000-000.",
+        "Grievances are acknowledged and tracked by the District Social Welfare "
+        "Officer."])
+
+
+@app.route("/rti")
+def rti():
+    return render_template("info.html", title="Right to Information", paras=[
+        "Under the Right to Information Act, you may request information about "
+        "your application or the Old Age Pension Scheme.",
+        "Submit your RTI request in writing to the Public Information Officer, "
+        "Department of Social Welfare, Sonapur District Office.",
+        "Your application status is available immediately on the Status Portal "
+        "without an RTI request."])
+
+
 @app.route("/__gateway/", defaults={"subpath": ""})
 @app.route("/__gateway/<path:subpath>")
 def gateway_proxy(subpath):
@@ -332,14 +368,18 @@ def handle_submission():
     ifsc = data.get("ifsc", "").strip().upper()
     dob_raw = data.get("dob", "").strip()
 
-    if not name or not village or not block or not bank_account or not dob_raw:
-        flash("Something went wrong. Please try again.")
+    missing = [label for value, label in [
+        (name, "full name"), (dob_raw, "date of birth"), (village, "village/town"),
+        (block, "block"), (bank_account, "bank account number")] if not value]
+    if missing:
+        flash("Please fill in your " + ", ".join(missing) +
+              " before submitting. You can go back to the earlier steps to add them.")
         return redirect(url_for("form_step", step=1))
 
-    if marital == "Widowed":
-        if not husband_name or not husband_employer:
-            flash("Something went wrong. Please try again.")
-            return redirect(url_for("form_step", step=1))
+    if marital == "Widowed" and (not husband_name or not husband_employer):
+        flash("For a widowed applicant, please provide the husband's name and "
+              "his last employer.")
+        return redirect(url_for("form_step", step=1))
 
     # Parse DD/MM/YYYY (the form's stated format); never silently swap day/month.
     try:
