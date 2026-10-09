@@ -607,6 +607,16 @@ EVALS_PATH = os.environ.get(
     "EVALS_RESULTS", os.path.join(os.path.dirname(BASE_DIR), "evals", "results.json"))
 
 
+@app.route("/healthz")
+def healthz():
+    """Public liveness probe: process is up and which commit is running."""
+    return jsonify({
+        "status": "ok",
+        "git_sha": os.environ.get("GIT_SHA", "unknown"),
+        "time": services.now_ist().isoformat(timespec="seconds"),
+    })
+
+
 @app.route("/evals")
 def evals_dashboard():
     """Public, read-only dashboard of the latest evaluation run."""
