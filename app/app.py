@@ -598,7 +598,8 @@ def view_application(app_id):
             abort(403)
         flash("Please login to view application status.")
         return redirect(url_for("status_login"))
-    return render_template("application.html", a=row, app_id=app_id)
+    return render_template("application.html", a=row, app_id=app_id,
+                           status_label=services.status_label(row[8]))
 
 
 @app.route("/application/<int:app_id>/manage", methods=["GET", "POST"])

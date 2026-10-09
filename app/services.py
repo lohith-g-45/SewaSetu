@@ -77,6 +77,22 @@ def is_eligible(dob, on_date, min_age):
     return age_on(dob, on_date) >= min_age
 
 
+# Plain-language labels shown to citizens. A deemed approval under the RTPS Act
+# is a real approval and must read as one; raw enum codes never reach the UI.
+STATUS_LABELS = {
+    "PENDING": "Under process",
+    "APPROVED": "Approved",
+    "DEEMED_APPROVED": "Approved (deemed under RTPS Act)",
+    "REJECTED": "Rejected",
+    "WITHDRAWN": "Withdrawn",
+}
+
+
+def status_label(status):
+    """Human-readable status for the citizen-facing pages."""
+    return STATUS_LABELS.get(status, status)
+
+
 def sanitize_name(value, maxlen=NAME_MAXLEN):
     """Clean a free-text name WITHOUT corrupting multi-byte scripts.
 
