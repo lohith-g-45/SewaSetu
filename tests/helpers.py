@@ -2,6 +2,8 @@
 import hashlib
 from datetime import datetime, timedelta
 
+import services  # app dir is on sys.path via conftest
+
 MINIMAL_PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
 
 
@@ -33,6 +35,22 @@ def make_portal_user_legacy(db, mobile, dob_ddmmyyyy):
         cur.execute("INSERT INTO portal_users (mobile, password_hash) VALUES (%s,%s) "
                     "ON CONFLICT (mobile) DO UPDATE SET password_hash = EXCLUDED.password_hash",
                     (mobile, h))
+
+
+def insert_otp(db, mobile, code, created_at=None, used=False, attempts=0):
+    if created_at is None:
+        created_at = services.now_ist_naive()
+    with db.cursor() as cur:
+        cur.execute("INSERT INTO otps (mobile, code, created_at, used, attempts) "
+                    "VALUES (%s,%s,%s,%s,%s) RETURNING id",
+                    (mobile, code, created_at, used, attempts))
+        return cur.fetchone()[0]
+
+
+def count_otps(db, mobile):
+    with db.cursor() as cur:
+        cur.execute("SELECT count(*) FROM otps WHERE mobile=%s", (mobile,))
+        return cur.fetchone()[0]
 
 
 def latest_otp(db, mobile):
