@@ -588,29 +588,33 @@ def admin_view(app_id):
 
 @app.route("/admin/approve/<int:app_id>", methods=["POST"])
 def admin_approve(app_id):
-    if not session.get("logged_in"):
+    if not session.get("admin"):
         abort(403)
     conn = get_db()
-    cur = conn.cursor()
-    cur.execute("UPDATE applications SET status = 'APPROVED', decided_at = %s "
-                "WHERE id = %s", (datetime.now(), app_id))
-    conn.commit()
-    cur.close(); put_db(conn)
-    flash("Application approved.")
+    try:
+        services.approve_application(conn, app_id, ADMIN_USERNAME,
+                                     request.form.get("reason"))
+        flash("Application approved.")
+    except services.DecisionError:
+        flash("Application could not be approved (already decided?).")
+    finally:
+        put_db(conn)
     return redirect(url_for("admin_list"))
 
 
 @app.route("/admin/reject/<int:app_id>", methods=["POST"])
 def admin_reject(app_id):
-    if not session.get("logged_in"):
+    if not session.get("admin"):
         abort(403)
     conn = get_db()
-    cur = conn.cursor()
-    cur.execute("UPDATE applications SET status = 'REJECTED', decided_at = %s "
-                "WHERE id = %s", (datetime.now(), app_id))
-    conn.commit()
-    cur.close(); put_db(conn)
-    flash("Application rejected.")
+    try:
+        services.reject_application(conn, app_id, ADMIN_USERNAME,
+                                    request.form.get("reason"))
+        flash("Application rejected.")
+    except services.DecisionError:
+        flash("Application could not be rejected (already decided?).")
+    finally:
+        put_db(conn)
     return redirect(url_for("admin_list"))
 
 

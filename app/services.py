@@ -71,6 +71,11 @@ def now_ist():
     return datetime.now(IST)
 
 
+def now_ist_naive():
+    """Current IST wall-clock as a naive datetime, matching stored columns."""
+    return datetime.now(IST).replace(tzinfo=None)
+
+
 def to_ist_naive(dt):
     """Normalise a datetime to naive IST wall-clock (matching stored columns)."""
     if dt.tzinfo is not None:
@@ -168,6 +173,42 @@ def scheme_deadline():
 # ---------------------------------------------------------------------------
 # RTPS deemed approval (top-5 #1)
 # ---------------------------------------------------------------------------
+def audit(conn, application_id, action, actor, reason=None):
+    cur = conn.cursor()
+    cur.execute("INSERT INTO audit_log (application_id, action, actor, reason, at) "
+                "VALUES (%s,%s,%s,%s,%s)",
+                (application_id, action, actor, reason, now_ist_naive()))
+    cur.close()
+
+
+class DecisionError(Exception):
+    """Raised when an application cannot be decided (e.g. not PENDING)."""
+
+
+def _decide(conn, app_id, new_status, actor, reason):
+    if not actor:
+        raise DecisionError("a decision maker is required")
+    cur = conn.cursor()
+    cur.execute("UPDATE applications SET status=%s, decided_at=%s, decided_by=%s "
+                "WHERE id=%s AND status='PENDING' RETURNING id",
+                (new_status, now_ist_naive(), actor, app_id))
+    updated = cur.fetchone()
+    cur.close()
+    if not updated:
+        raise DecisionError("application not found or not PENDING")
+    audit(conn, app_id, new_status, actor, reason)
+    conn.commit()
+    return True
+
+
+def approve_application(conn, app_id, actor, reason=None):
+    return _decide(conn, app_id, "APPROVED", actor, reason)
+
+
+def reject_application(conn, app_id, actor, reason=None):
+    return _decide(conn, app_id, "REJECTED", actor, reason)
+
+
 def run_deemed_approval(conn, now=None, dry_run=False, sla=None, sms=None):
     """Approve PENDING applications whose 15-day RTPS window has elapsed.
 
