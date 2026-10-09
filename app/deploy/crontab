@@ -1,3 +1,5 @@
 # Sewa Setu scheduled jobs
 PATH=/usr/local/bin:/usr/bin:/bin
-0 2 * * * python /app/scripts/deemed_approval.py >> /var/log/sewasetu/cron.log 2>&1
+# cron does not inherit the container env; the scheduler container writes it to
+# cron.env at startup and we source it here so DB creds are available.
+0 2 * * * set -a; . /app/deploy/cron.env 2>/dev/null; set +a; python /app/scripts/deemed_approval.py >> /var/log/sewasetu/cron.log 2>&1

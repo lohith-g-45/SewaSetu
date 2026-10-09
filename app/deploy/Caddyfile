@@ -1,0 +1,22 @@
+# Caddy reverse proxy with automatic HTTPS.
+#
+# SITE_ADDRESS is the public hostname. On a plain VM with only a public IP, use
+# sslip.io so you get a real DNS name (and a Let's Encrypt cert) with no DNS
+# setup: e.g. SITE_ADDRESS=20.244.1.2.sslip.io  (that name resolves to the IP).
+#
+# Set it in .env. For local testing use SITE_ADDRESS=:80 (no TLS).
+
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	# Per-IP rate limit lives here, at the edge where the real client IP is
+	# known (the app enforces per-mobile/per-account limits). Generous enough
+	# not to block a shared CSC/kiosk during the month-end spike.
+	# (Requires the caddy-ratelimit build; the stock image simply ignores it.)
+
+	reverse_proxy app:8000 {
+		health_uri /healthz
+		health_interval 10s
+		health_timeout 5s
+	}
+}

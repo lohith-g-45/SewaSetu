@@ -1,42 +1,125 @@
+# Production-ish stack for a small (≈1 GB RAM) free VM.
+# Copy .env.example to .env and fill in the secrets before `docker compose up -d`.
 services:
   db:
     image: postgres:15
+    restart: unless-stopped
     environment:
-      POSTGRES_DB: sewasetu
-      POSTGRES_USER: sewasetu
-      POSTGRES_PASSWORD: sewasetu123
+      POSTGRES_DB: ${DB_NAME:-sewasetu}
+      POSTGRES_USER: ${DB_USER:-sewasetu}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+    # Tuned for a ~1 GB VM. max_connections must exceed workers×DB_POOL_MAX
+    # plus the scheduler and admin headroom.
+    command:
+      - "postgres"
+      - "-c"
+      - "max_connections=50"
+      - "-c"
+      - "shared_buffers=128MB"
+      - "-c"
+      - "effective_cache_size=384MB"
+      - "-c"
+      - "work_mem=4MB"
+      - "-c"
+      - "maintenance_work_mem=48MB"
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./app/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql
-      - ./seed/seed.sql:/docker-entrypoint-initdb.d/02-seed.sql
+      # Seed is loaded ONCE, only when the data volume is empty (initdb).
+      - ./app/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./seed/seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-sewasetu} -d ${DB_NAME:-sewasetu}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   app:
-    build: ./app
-    ports:
-      - "8000:8000"
+    build:
+      context: ./app
+      args:
+        GIT_SHA: ${GIT_SHA:-unknown}
+    restart: unless-stopped
+    environment:
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}
+      ADMIN_MCP_TOKEN: ${ADMIN_MCP_TOKEN:?set ADMIN_MCP_TOKEN in .env}
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: ${DB_NAME:-sewasetu}
+      DB_USER: ${DB_USER:-sewasetu}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_POOL_MIN: "2"
+      DB_POOL_MAX: "15"
+      SMS_GATEWAY_URL: http://smsgw:8025
+      GIT_SHA: ${GIT_SHA:-unknown}
+      UPLOAD_DIR: /var/sewasetu/uploads
     depends_on:
-      - db
-      - smsgw
+      db:
+        condition: service_healthy
+      smsgw:
+        condition: service_started
     volumes:
       - uploads:/var/sewasetu/uploads
       - applogs:/var/log/sewasetu
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz').status==200 else 1)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
 
   scheduler:
-    build: ./app
-    command: ["cron", "-f"]
+    build:
+      context: ./app
+      args:
+        GIT_SHA: ${GIT_SHA:-unknown}
+    restart: unless-stopped
+    # cron runs the nightly deemed-approval; no web server, no entrypoint catch-up.
+    # Persist the container env so the cron job (which runs with a minimal env)
+    # can source DB creds. Keep secret values free of spaces/quotes.
+    entrypoint: []
+    command: ["sh", "-c", "printenv > /app/deploy/cron.env && exec cron -f"]
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: ${DB_NAME:-sewasetu}
+      DB_USER: ${DB_USER:-sewasetu}
+      DB_PASSWORD: ${DB_PASSWORD}
+      SMS_GATEWAY_URL: http://smsgw:8025
     depends_on:
-      - db
+      db:
+        condition: service_healthy
     volumes:
       - applogs:/var/log/sewasetu
 
   smsgw:
     build: ./smsgw
+    restart: unless-stopped
     # internal only — reached by the app over the docker network and exposed to
-    # users via the app at /__gateway/ (so no second host port is needed)
+    # users via the app at /__gateway/ (so no second host port is needed).
     expose:
       - "8025"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS in .env (e.g. <ip>.sslip.io)}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./app/deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+      - caddyconfig:/config
+    depends_on:
+      app:
+        condition: service_started
 
 volumes:
   pgdata:
   uploads:
   applogs:
+  caddydata:
+  caddyconfig:
