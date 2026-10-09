@@ -11,6 +11,7 @@ import os
 import io
 import csv
 import hmac
+import uuid
 import random
 import hashlib
 import configparser
@@ -67,6 +68,19 @@ SLA_DAYS = services.sla_days()
 # citizens must not be throttled).
 OTP_SEND_LIMIT_PER_HOUR = int(services.cfg("app", "otp_send_limit", "OTP_SEND_LIMIT", "5"))
 OTP_MAX_ATTEMPTS = int(services.cfg("app", "otp_max_attempts", "OTP_MAX_ATTEMPTS", "5"))
+
+# Uploads: accept PDF or JPEG up to the size the UI advertises.
+MAX_UPLOAD_BYTES = int(services.cfg("app", "max_upload_bytes", "MAX_UPLOAD_BYTES",
+                                    str(5 * 1024 * 1024)))
+
+
+def _detect_doc_type(content):
+    """Return 'pdf' or 'jpg' from magic bytes, else None (extension ignored)."""
+    if content[:4] == b"%PDF":
+        return "pdf"
+    if content[:3] == b"\xff\xd8\xff":
+        return "jpg"
+    return None
 
 BLOCKS = ["Sonari", "Rajapara", "Dhemaji Pathar", "Borgaon", "Namti", "Khelua"]
 
@@ -268,18 +282,22 @@ def upload():
     if request.method == "POST":
         f = request.files.get("document")
         if f is None or f.filename == "":
-            flash("ERR_VAL_47")
+            flash("Please choose your age-proof document (a PDF or JPG file).")
             return render_template("upload.html")
-        filename = f.filename.lower()
         content = f.read()
-        if not filename.endswith(".pdf"):
-            flash("ERR_VAL_47")
+        if len(content) > MAX_UPLOAD_BYTES:
+            flash("That file is larger than %d MB. Please upload a smaller PDF or "
+                  "JPG (a clear photo of the document is fine)." % (MAX_UPLOAD_BYTES // (1024 * 1024)))
             return render_template("upload.html")
-        if len(content) > 102400:
-            flash("ERR_VAL_47")
+        ext = _detect_doc_type(content)  # by content, not by file extension
+        if ext is None:
+            flash("That file does not look like a PDF or JPG. Please upload your "
+                  "age-proof document as a PDF or a JPG photo.")
             return render_template("upload.html")
         os.makedirs(UPLOAD_DIR, exist_ok=True)
-        path = os.path.join(UPLOAD_DIR, "%s_%s" % (session["verified_mobile"], filename))
+        # Generated name: never trust the user-supplied filename (path traversal).
+        safe_name = "%s_%s.%s" % (session["verified_mobile"], uuid.uuid4().hex, ext)
+        path = os.path.join(UPLOAD_DIR, safe_name)
         with open(path, "wb") as out:
             out.write(content)
         session["doc_path"] = path
