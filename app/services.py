@@ -19,6 +19,33 @@ import psycopg2
 NAME_MAXLEN = 100
 
 
+def parse_dob(raw):
+    """Parse a date of birth as DD/MM/YYYY (the form's stated format) or ISO.
+
+    The old parser tried %m/%d/%Y first, silently swapping any day <= 12. This
+    is day-first and never swaps: an impossible date (e.g. 05/13/1960) raises
+    ValueError instead of being reinterpreted.
+    """
+    if raw is None:
+        raise ValueError("date of birth is required")
+    raw = str(raw).strip()
+    for fmt in ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(raw, fmt).date()
+        except ValueError:
+            continue
+    raise ValueError("invalid date of birth")
+
+
+def age_on(dob, on_date):
+    """Age in whole years on a given date (used: age on the application date)."""
+    return on_date.year - dob.year - ((on_date.month, on_date.day) < (dob.month, dob.day))
+
+
+def is_eligible(dob, on_date, min_age):
+    return age_on(dob, on_date) >= min_age
+
+
 def sanitize_name(value, maxlen=NAME_MAXLEN):
     """Clean a free-text name WITHOUT corrupting multi-byte scripts.
 

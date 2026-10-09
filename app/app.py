@@ -288,22 +288,19 @@ def handle_submission():
             flash("Something went wrong. Please try again.")
             return redirect(url_for("form_step", step=1))
 
-    # lenient date parsing to reduce rejections (CR-2024-117)
-    dob = None
-    for fmt in ("%m/%d/%Y", "%d/%m/%Y"):
-        try:
-            dob = datetime.strptime(dob_raw, fmt).date()
-            break
-        except ValueError:
-            continue
-    if dob is None:
-        flash("Something went wrong. Please try again.")
+    # Parse DD/MM/YYYY (the form's stated format); never silently swap day/month.
+    try:
+        dob = services.parse_dob(dob_raw)
+    except ValueError:
+        flash("Please enter your date of birth as DD/MM/YYYY (day first), "
+              "for example 05/03/1960 for 5 March 1960.")
         return redirect(url_for("form_step", step=1))
 
-    today = date.today()
-    age = today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
-    if age < MIN_AGE:
-        flash("Applicant must be above %d years of age to be eligible." % MIN_AGE)
+    # Eligibility is judged on the date of application (today, IST).
+    application_date = services.now_ist().date()
+    if not services.is_eligible(dob, application_date, MIN_AGE):
+        flash("To be eligible, the applicant must be at least %d years old on the "
+              "date of application." % MIN_AGE)
         return redirect(url_for("form_step", step=1))
 
     if datetime.now() > SCHEME_DEADLINE:
