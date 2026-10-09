@@ -284,6 +284,52 @@ def correct_application(conn, app_id, actor, fields):
     return updates
 
 
+def repair_names(conn, dry_run=False):
+    """Repair/flag names damaged by the old byte-truncating sanitize().
+
+    - Mojibake rows (double-encoded, >20 bytes) are EXACTLY reversible
+      (latin-1 -> utf-8); repair the encoding and flag for re-verification
+      (they are still truncated).
+    - Latin names cut at exactly 20 chars and Indic names at the ~20-byte
+      boundary are flagged for re-verification. Names are NEVER invented.
+    Idempotent. Returns counts and the mojibake before/after list.
+    """
+    cur = conn.cursor()
+    cur.execute("SELECT id, applicant_name FROM applications "
+                "WHERE octet_length(applicant_name) > 20")
+    before_after = []
+    for aid, name in cur.fetchall():
+        try:
+            dec = name.encode("latin-1").decode("utf-8")
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            continue  # not exactly reversible -> leave for manual review
+        before_after.append({"id": aid, "before": name, "after": dec})
+        if not dry_run:
+            cur.execute("UPDATE applications SET applicant_name=%s, name_review=TRUE, "
+                        "name_review_reason='mojibake-truncated' WHERE id=%s", (dec, aid))
+
+    latin_sql = (r"applicant_name !~ '[^\x01-\x7f]' AND length(applicant_name)=20 "
+                 "AND NOT name_review")
+    indic_sql = (r"applicant_name ~ '[^\x01-\x7f]' "
+                 "AND octet_length(applicant_name) BETWEEN 18 AND 20 AND NOT name_review")
+    cur.execute("SELECT count(*) FROM applications WHERE " + latin_sql)
+    flagged_latin = cur.fetchone()[0]
+    cur.execute("SELECT count(*) FROM applications WHERE " + indic_sql)
+    flagged_indic = cur.fetchone()[0]
+    if not dry_run:
+        cur.execute("UPDATE applications SET name_review=TRUE, "
+                    "name_review_reason='latin-truncated-20' WHERE " + latin_sql)
+        cur.execute("UPDATE applications SET name_review=TRUE, "
+                    "name_review_reason='indic-truncated' WHERE " + indic_sql)
+        conn.commit()
+    cur.close()
+    return {"mojibake_repaired": len(before_after),
+            "flagged_latin": flagged_latin,
+            "flagged_indic": flagged_indic,
+            "flagged_total": len(before_after) + flagged_latin + flagged_indic,
+            "before_after": before_after}
+
+
 def run_deemed_approval(conn, now=None, dry_run=False, sla=None, sms=None):
     """Approve PENDING applications whose 15-day RTPS window has elapsed.
 
