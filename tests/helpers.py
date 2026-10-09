@@ -1,5 +1,6 @@
 """Shared helpers for the test suite."""
 import hashlib
+import uuid
 from datetime import datetime, timedelta
 
 import services  # app dir is on sys.path via conftest
@@ -22,7 +23,7 @@ def insert_application(db, mobile="9000000001", name="Test Citizen",
                 village, block, bank_account, ifsc, status, submitted_at,
                 decided_at, decided_by)
                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-            ("SSP" + mobile[-6:], name, mobile, dob, gender, marital_status,
+            ("SSP" + uuid.uuid4().hex[:9], name, mobile, dob, gender, marital_status,
              village, block, bank_account, ifsc, status, submitted_at,
              decided_at, decided_by))
         return cur.fetchone()[0]

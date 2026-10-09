@@ -363,25 +363,47 @@ def handle_submission():
     conn = get_db()
     cur = conn.cursor()
 
-    cur.execute("SELECT count(*) FROM applications WHERE mobile = %s", (mobile,))
+    # Fast-path duplicate check (ignores WITHDRAWN, which frees the number). The
+    # unique index ux_app_mobile_active is the real guard against the race.
+    cur.execute("SELECT count(*) FROM applications WHERE mobile = %s "
+                "AND status <> 'WITHDRAWN'", (mobile,))
     if cur.fetchone()[0] > 0:
         cur.close(); put_db(conn)
         flash("An application already exists for this mobile number. "
               "Duplicate applications are not permitted.")
         return redirect(url_for("index"))
 
-    app_no = new_application_no()
-    cur.execute(
-        """INSERT INTO applications
-           (application_no, applicant_name, mobile, dob, gender, marital_status,
-            husband_name, husband_employer, village, block, bank_account, ifsc,
-            doc_path, status, submitted_at)
-           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'PENDING',%s)
-           RETURNING id""",
-        (app_no, name, mobile, dob, gender, marital, husband_name,
-         husband_employer, village, block, bank_account, ifsc, doc_path,
-         datetime.now()))
-    new_id = cur.fetchone()[0]
+    new_id = None
+    for attempt in range(5):  # regenerate on the (rare) application_no collision
+        try:
+            cur.execute("SAVEPOINT ins")
+            cur.execute(
+                """INSERT INTO applications
+                   (application_no, applicant_name, mobile, dob, gender, marital_status,
+                    husband_name, husband_employer, village, block, bank_account, ifsc,
+                    doc_path, status, submitted_at)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'PENDING',%s)
+                   RETURNING id""",
+                (new_application_no(), name, mobile, dob, gender, marital, husband_name,
+                 husband_employer, village, block, bank_account, ifsc, doc_path,
+                 services.now_ist_naive()))
+            new_id, app_no = cur.fetchone()[0], None
+            cur.execute("SELECT application_no FROM applications WHERE id = %s", (new_id,))
+            app_no = cur.fetchone()[0]
+            break
+        except psycopg2.IntegrityError as e:
+            cur.execute("ROLLBACK TO SAVEPOINT ins")
+            msg = str(e)
+            if "ux_app_mobile_active" in msg:
+                cur.close(); conn.rollback(); put_db(conn)
+                flash("An application already exists for this mobile number. "
+                      "Duplicate applications are not permitted.")
+                return redirect(url_for("index"))
+            # otherwise an application_no collision: loop and regenerate
+    if new_id is None:
+        cur.close(); conn.rollback(); put_db(conn)
+        flash("We could not submit your application just now. Please try again.")
+        return redirect(url_for("form_step", step=1))
 
     # status portal account; initial password is DOB (DDMMYYYY) per dept.
     # circular, but stored as a salted bcrypt hash (not plaintext/unsalted).
