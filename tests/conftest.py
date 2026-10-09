@@ -13,6 +13,8 @@ The default matches the throwaway container used in development:
 """
 import os
 import sys
+import shutil
+import tempfile
 import pathlib
 
 import psycopg2
@@ -41,15 +43,21 @@ def _create_test_db():
         cur.execute("DROP DATABASE IF EXISTS " + TEST_DB)
         cur.execute("CREATE DATABASE " + TEST_DB)
     admin.close()
-    schema = (APP_DIR / "schema.sql").read_text()
     conn = psycopg2.connect(_dsn(TEST_DB))
     conn.autocommit = True
     with conn.cursor() as cur:
-        cur.execute(schema)
+        cur.execute((APP_DIR / "schema.sql").read_text())
+        for mig in sorted((APP_DIR / "migrations").glob("*.sql")):
+            cur.execute(mig.read_text())
     conn.close()
-    # Expose the DSN so the app and scripts under test use the test DB.
+    # Expose the DSN and non-DB config so the app under test is fully env-driven.
     os.environ["DATABASE_URL"] = _dsn(TEST_DB)
+    os.environ["SECRET_KEY"] = "test-secret-key"
+    os.environ["ADMIN_USERNAME"] = "admin"
+    os.environ["ADMIN_PASSWORD"] = "test-admin-pass"
+    os.environ["UPLOAD_DIR"] = tempfile.mkdtemp(prefix="sewasetu-test-uploads-")
     yield
+    shutil.rmtree(os.environ["UPLOAD_DIR"], ignore_errors=True)
 
 
 @pytest.fixture(autouse=True)
@@ -57,8 +65,11 @@ def _clean():
     conn = psycopg2.connect(_dsn(TEST_DB))
     conn.autocommit = True
     with conn.cursor() as cur:
-        cur.execute("TRUNCATE applications, portal_users, otps RESTART IDENTITY")
+        cur.execute("TRUNCATE applications, portal_users, otps, audit_log RESTART IDENTITY")
     conn.close()
+    # Clear any acknowledgment files so a reset id never serves a stale PDF.
+    ack = os.path.join(os.environ.get("UPLOAD_DIR", ""), "ack")
+    shutil.rmtree(ack, ignore_errors=True)
     yield
 
 
