@@ -601,6 +601,78 @@ def view_application(app_id):
     return render_template("application.html", a=row, app_id=app_id)
 
 
+@app.route("/application/<int:app_id>/manage", methods=["GET", "POST"])
+def manage_application(app_id):
+    """OTP-verified 'correct or withdraw my PENDING application' (owner only)."""
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("SELECT mobile, status, applicant_name, village, block, bank_account, "
+                "ifsc FROM applications WHERE id = %s", (app_id,))
+    row = cur.fetchone()
+    if not row:
+        cur.close(); put_db(conn)
+        abort(404)
+    mobile = row[0]
+    if session.get("portal_mobile") != mobile:   # must be the logged-in owner
+        cur.close(); put_db(conn)
+        abort(403)
+    if row[1] != "PENDING":
+        cur.close(); put_db(conn)
+        flash("Only a pending application can be corrected or withdrawn.")
+        return redirect(url_for("view_application", app_id=app_id))
+
+    if request.method == "GET":
+        cur.execute("SELECT count(*) FROM otps WHERE mobile = %s AND created_at > %s",
+                    (mobile, services.now_ist_naive() - timedelta(hours=1)))
+        if cur.fetchone()[0] < OTP_SEND_LIMIT_PER_HOUR:
+            code = str(random.randint(100000, 999999))
+            cur.execute("INSERT INTO otps (mobile, code, created_at) VALUES (%s,%s,%s)",
+                        (mobile, code, services.now_ist_naive()))
+            conn.commit()
+            send_sms(mobile, "Your Sewa Setu OTP to change your application is %s. "
+                             "Valid for 5 minutes." % code)
+        cur.close(); put_db(conn)
+        a = {"applicant_name": row[2], "village": row[3], "block": row[4],
+             "bank_account": row[5], "ifsc": row[6]}
+        return render_template("manage.html", app_id=app_id, a=a, blocks=BLOCKS)
+
+    # POST: verify the OTP first.
+    code = request.form.get("otp", "").strip()
+    cur.execute("SELECT id, code, created_at, used, attempts FROM otps "
+                "WHERE mobile = %s ORDER BY id DESC LIMIT 1", (mobile,))
+    o = cur.fetchone()
+    valid = (o and not o[3] and o[4] < OTP_MAX_ATTEMPTS
+             and (services.now_ist_naive() - o[2]).total_seconds() <= OTP_VALIDITY_SECONDS
+             and o[1] == code)
+    if not valid:
+        if o and not o[3]:
+            cur.execute("UPDATE otps SET attempts = attempts + 1 WHERE id = %s", (o[0],))
+            conn.commit()
+        cur.close(); put_db(conn)
+        flash("Invalid or expired OTP. Please try again.")
+        return redirect(url_for("manage_application", app_id=app_id))
+    cur.execute("UPDATE otps SET used = TRUE WHERE id = %s", (o[0],))
+    conn.commit()
+    cur.close()
+
+    actor = "citizen:%s" % mobile
+    try:
+        if request.form.get("action") == "withdraw":
+            services.withdraw_application(conn, app_id, actor)
+            put_db(conn)
+            flash("Your application has been withdrawn. You may submit a fresh "
+                  "application if you wish.")
+            return redirect(url_for("index"))
+        services.correct_application(conn, app_id, actor, request.form.to_dict())
+        put_db(conn)
+        flash("Your application details have been updated.")
+        return redirect(url_for("view_application", app_id=app_id))
+    except services.DecisionError as e:
+        conn.rollback(); put_db(conn)
+        flash("That change could not be made: %s." % e)
+        return redirect(url_for("view_application", app_id=app_id))
+
+
 @app.route("/ack/<int:app_id>.pdf")
 def ack_pdf(app_id):
     conn = get_db()

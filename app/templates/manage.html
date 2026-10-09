@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Correct or Withdraw Your Application</h2>
+<p class="note">For your security, we have sent an OTP to your registered mobile
+number. Enter it below to confirm any change. You can do this only while your
+application is still pending.</p>
+
+<form method="post">
+  <label>OTP</label>
+  <input type="text" name="otp" maxlength="6" style="max-width:160px">
+
+  <h3>Correct your details</h3>
+  <label>Full Name of Applicant</label>
+  <input type="text" name="applicant_name" value="{{ a.applicant_name or '' }}">
+  <label>Village / Town</label>
+  <input type="text" name="village" value="{{ a.village or '' }}">
+  <label>Block</label>
+  <select name="block">
+    {% for b in blocks %}
+    <option {% if a.block==b %}selected{% endif %}>{{ b }}</option>
+    {% endfor %}
+  </select>
+  <label>Bank Account Number</label>
+  <input type="text" name="bank_account" value="{{ a.bank_account or '' }}">
+  <label>IFSC Code</label>
+  <input type="text" name="ifsc" value="{{ a.ifsc or '' }}">
+  <p><button class="btn" type="submit" name="action" value="correct">Save Corrections</button></p>
+
+  <h3>Or withdraw this application</h3>
+  <p class="note">Withdrawing cancels this application. You may submit a fresh
+  one afterwards.</p>
+  <p><button class="btn" style="background:#a33" type="submit" name="action" value="withdraw">Withdraw Application</button></p>
+</form>
+{% endblock %}

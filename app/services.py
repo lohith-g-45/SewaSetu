@@ -240,6 +240,50 @@ def reject_application(conn, app_id, actor, reason=None):
     return _decide(conn, app_id, "REJECTED", actor, reason)
 
 
+CORRECTABLE_FIELDS = ("applicant_name", "village", "block", "bank_account", "ifsc")
+
+
+def withdraw_application(conn, app_id, actor, reason="citizen withdrawal"):
+    cur = conn.cursor()
+    cur.execute("UPDATE applications SET status='WITHDRAWN', withdrawn_at=%s "
+                "WHERE id=%s AND status='PENDING' RETURNING id",
+                (now_ist_naive(), app_id))
+    ok = cur.fetchone()
+    cur.close()
+    if not ok:
+        raise DecisionError("only a PENDING application can be withdrawn")
+    audit(conn, app_id, "WITHDRAWN", actor, reason)
+    conn.commit()
+    return True
+
+
+def correct_application(conn, app_id, actor, fields):
+    """Correct whitelisted fields on a PENDING application; audited."""
+    updates = {k: fields.get(k) for k in CORRECTABLE_FIELDS
+               if fields.get(k) not in (None, "")}
+    if not updates:
+        raise DecisionError("no correctable fields provided")
+    if "applicant_name" in updates:
+        updates["applicant_name"] = sanitize_name(updates["applicant_name"])
+    cur = conn.cursor()
+    cur.execute("SELECT status FROM applications WHERE id=%s", (app_id,))
+    row = cur.fetchone()
+    if not row:
+        cur.close()
+        raise DecisionError("application not found")
+    if row[0] != "PENDING":
+        cur.close()
+        raise DecisionError("only a PENDING application can be corrected")
+    cols = list(updates)  # keys are from the fixed whitelist -> safe to inline
+    set_clause = ", ".join(c + " = %s" for c in cols)
+    cur.execute("UPDATE applications SET " + set_clause + " WHERE id=%s",
+                [updates[c] for c in cols] + [app_id])
+    cur.close()
+    audit(conn, app_id, "CORRECTED", actor, ", ".join(cols))
+    conn.commit()
+    return updates
+
+
 def run_deemed_approval(conn, now=None, dry_run=False, sla=None, sms=None):
     """Approve PENDING applications whose 15-day RTPS window has elapsed.
 

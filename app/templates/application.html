@@ -15,4 +15,7 @@
   <tr><th>Decided</th><td>{{ a[10] or '-' }}</td></tr>
 </table>
 <p><a href="/ack/{{ app_id }}.pdf">Download Acknowledgment (PDF)</a></p>
+{% if a[8] == 'PENDING' %}
+<p><a href="/application/{{ app_id }}/manage">Correct or withdraw this application</a></p>
+{% endif %}
 {% endblock %}
