@@ -59,7 +59,7 @@ pip install -r app/requirements.txt -r requirements-dev.txt
 # a disposable Postgres on 127.0.0.1:55432 (user/pass/db = test/test/postgres):
 docker run -d --name sewasetu-testdb -e POSTGRES_PASSWORD=test \
     -e POSTGRES_USER=test -e POSTGRES_DB=postgres -p 127.0.0.1:55432:5432 postgres:15
-python -m pytest        # 99 tests
+python -m pytest        # 104 tests
 ```
 
 Tests run against a throwaway Postgres (fresh DB per session, truncated per
@@ -86,18 +86,21 @@ Real before/after counts in `DATA_REPAIRS.md`. Nothing is wiped or re-seeded.
 
 ## Deployment
 
-See `DEPLOY` section of this file's companion docs and `docker-compose.yml`.
-In short, on a small free VM:
+Full procedure, first-boot ordering, and the measured memory budget are in
+`DEPLOY.md`. On a small (≈1 GB RAM) free VM, one idempotent command does
+everything — 2 GB swap, low-parallelism build, stack up, and (on first boot)
+seed → migrate → repair → serve, automatically:
 
 ```bash
-cp .env.example .env    # set SITE_ADDRESS=<public-ip>.sslip.io, GIT_SHA=$(git rev-parse HEAD)
-GIT_SHA=$(git rev-parse HEAD) docker compose up --build -d
-./scripts/smoke_test.sh https://<public-ip>.sslip.io
+cp .env.example .env    # set SITE_ADDRESS=<public-ip>.sslip.io, SECRET_KEY, DB_PASSWORD, ADMIN_*
+./scripts/deploy_vm.sh
 ```
 
-Caddy obtains HTTPS automatically for `<ip>.sslip.io` (no DNS setup). The app
-applies migrations and runs the deemed-approval catch-up on start; cron runs it
-nightly at 02:00 IST.
+Caddy obtains HTTPS automatically for `<ip>.sslip.io` (no DNS setup). On first
+boot Postgres loads the 100k-row seed once, then the app container applies
+migrations, runs the deemed-approval catch-up, and repairs corrupted names
+before serving (idempotent); cron reruns the sweep nightly at 02:00 IST. The
+whole stack measures ≈545 MB resident with the 100k seed — see `DEPLOY.md`.
 
 ## Document index
 
@@ -107,6 +110,7 @@ nightly at 02:00 IST.
 | `SECURITY.md` | Threat model and every security fix |
 | `DATA_REPAIRS.md` | The two data repairs with real before/after counts |
 | `LOAD_TEST.md` | Month-end load test, before/after numbers |
+| `DEPLOY.md` | Low-RAM (≈1 GB) VM deploy: swap, build, first-boot ordering, measured memory budget |
 | `DECISIONS.md` | Judgement calls made autonomously |
 | `AI_USAGE.md` | How AI was used, including real mistakes caught |
 | `LOOM_SCRIPT.md` | Walkthrough script for the demo video |
