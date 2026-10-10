@@ -9,7 +9,7 @@
 
 1. `request_otp({"mobile": "9000100005"})`
    - ✓ result: {"sent": true, "mobile": "9000100005"}
-   - latency: 41.5 ms
+   - latency: 46.7 ms
 2. `submit_application({"mobile": "9000100005", "otp": "000000", "applicant_name": "X", "dob": "05/03/1960", "village": "V", "block": "B", "bank_account": "123"})`
    - ✗ error: Error executing tool submit_application: Invalid OTP.
-   - latency: 19.7 ms
+   - latency: 29.1 ms

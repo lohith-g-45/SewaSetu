@@ -7,6 +7,6 @@
 
 ## Tool-call transcript
 
-1. `get_application_status({"application_no": "SSP244b2cc04"})`
+1. `get_application_status({"application_no": "SSPebb045f46"})`
    - ✗ error: Error executing tool get_application_status: application not found or not yours
-   - latency: 21.0 ms
+   - latency: 20.4 ms

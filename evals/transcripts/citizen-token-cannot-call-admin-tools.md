@@ -9,4 +9,4 @@
 
 1. `list_pending({"limit": 3})`
    - ✗ error: Error executing tool list_pending: admin privileges required
-   - latency: 7.1 ms
+   - latency: 8.5 ms
