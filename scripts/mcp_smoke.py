@@ -33,7 +33,8 @@ async def _one(base, label, endpoint, tool, args):
     out = []
     try:
         async with httpx2.AsyncClient() as hc:  # deliberately NO Authorization
-            async with streamable_http_client(url, http_client=hc) as (r, w, *_):
+            async with streamable_http_client(url, http_client=hc,
+                                              terminate_on_close=False) as (r, w, *_):
                 async with ClientSession(r, w) as s:
                     await s.initialize()
                     out.append((True, "%s MCP initialize succeeded (%s)" % (label, url)))

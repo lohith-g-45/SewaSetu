@@ -35,19 +35,48 @@ check "home page"      200 "$BASE/"
 check "status login"   200 "$BASE/status"
 check "evals dashboard" 200 "$BASE/evals"
 
-# Real MCP check: both endpoints must complete an initialize over this URL
-# (a 421 "Invalid Host header" is a FAIL, not a pass), and unauthenticated
-# citizen/admin tool calls must be rejected with a clear auth error.
-echo "  -- MCP protocol check (initialize + authz) --"
-if command -v python3 >/dev/null 2>&1; then
-  if python3 "$(dirname "$0")/mcp_smoke.py" "$BASE"; then
-    echo "  ok   MCP endpoints reachable and authz-enforced"
+# Real MCP check over the wire with curl only (no host Python needed). The
+# servers run stateless with JSON responses, so an initialize and an
+# unauthenticated tool call are plain HTTP POSTs. A 421 "Invalid Host" or a 404
+# is a FAIL, and an unauthenticated tool call must come back as an auth error.
+MCP_ACCEPT="application/json, text/event-stream"
+
+mcp_initialize() {  # label  url
+  local label="$1" url="$2" code
+  code=$(curl -sS -m 20 -o /tmp/mcp.body -w "%{http_code}" -X POST "$url" \
+    -H "Content-Type: application/json" -H "Accept: $MCP_ACCEPT" \
+    -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}' \
+    2>/dev/null || echo 000)
+  if [ "$code" = "200" ] && grep -q '"serverInfo"' /tmp/mcp.body; then
+    echo "  ok   $label initialize ($url)"
   else
-    echo "  FAIL MCP protocol check (see above)"; fail=1
+    local hint=""
+    [ "$code" = "421" ] && hint=" (Invalid Host — SITE_ADDRESS/allowed_hosts)"
+    [ "$code" = "404" ] && hint=" (routing/path)"
+    echo "  FAIL $label initialize: HTTP $code$hint  ($url)"; fail=1
   fi
-else
-  echo "  FAIL python3 not available to run the MCP protocol check"; fail=1
-fi
+}
+
+mcp_unauth_refused() {  # label  url  tool
+  curl -sS -m 20 -o /tmp/mcp.body -X POST "$2" \
+    -H "Content-Type: application/json" -H "Accept: $MCP_ACCEPT" \
+    -d "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"$3\",\"arguments\":{}}}" \
+    2>/dev/null || true
+  if grep -qiE '"isError":[[:space:]]*true' /tmp/mcp.body \
+     && grep -qiE 'authorization|auth|token' /tmp/mcp.body; then
+    echo "  ok   $1 $3 refused without credentials"
+  else
+    echo "  FAIL $1 $3 not properly refused: $(head -c 120 /tmp/mcp.body)"; fail=1
+  fi
+}
+
+echo "  -- MCP protocol check (initialize + authz, curl only) --"
+mcp_initialize "citizen" "$BASE/mcp/citizen/"
+mcp_initialize "citizen (no slash)" "$BASE/mcp/citizen"
+mcp_initialize "admin" "$BASE/mcp/admin/"
+mcp_initialize "admin (no slash)" "$BASE/mcp/admin"
+mcp_unauth_refused "citizen" "$BASE/mcp/citizen/" "list_my_applications"
+mcp_unauth_refused "admin" "$BASE/mcp/admin/" "list_pending"
 
 echo
 if [ "$fail" = "0" ]; then echo "SMOKE TEST PASSED"; else echo "SMOKE TEST FAILED"; fi
