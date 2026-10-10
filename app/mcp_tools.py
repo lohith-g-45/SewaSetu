@@ -7,10 +7,23 @@ MCP tool wrappers in ``mcp_server`` only extract the header from the request
 context and delegate here. Every function calls the same ``services`` layer the
 web routes use, so the MCP surface can never diverge from the portal.
 """
+import os
+
 import services
 from services import AuthError
 
 ADMIN_ACTOR = "admin-mcp"
+
+
+def _default_sms(mobile, text):
+    """Send an SMS via the configured gateway (best-effort; errors are ignored)."""
+    try:
+        import requests
+        url = services.cfg("app", "sms_gateway_url", "SMS_GATEWAY_URL",
+                           "http://smsgw:8025")
+        requests.post(url + "/api/send", json={"to": mobile, "text": text}, timeout=5)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 # ---- identity -------------------------------------------------------------
@@ -140,3 +153,34 @@ def admin_run_deemed_approval(authorization, dry_run=True):
         "deemed_approved": res["count"],
         "flagged_ineligible": len(res.get("flagged_ineligible", [])),
     }
+
+
+# ---- citizen application tools (pre-auth: a new applicant has no token yet) --
+
+def citizen_request_otp(mobile, send=None):
+    """Send a login/apply OTP to a mobile (per-mobile hourly rate limit). The
+    code is delivered by SMS, not returned."""
+    conn = services.get_conn()
+    try:
+        services.request_otp(conn, mobile, send=send or _default_sms)
+    finally:
+        conn.close()
+    return {"sent": True, "mobile": mobile}
+
+
+def citizen_submit_application(mobile, otp, applicant_name, dob, village, block,
+                               bank_account, ifsc="", marital_status="",
+                               gender="", husband_name="", husband_employer=""):
+    """Verify the OTP and submit a pension application. Raises OtpError or
+    SubmissionError (surfaced as an MCP tool error) on any rejection."""
+    conn = services.get_conn()
+    try:
+        services.verify_otp(conn, mobile, otp)
+        res = services.submit_application(
+            conn, mobile=mobile, applicant_name=applicant_name, dob=dob,
+            village=village, block=block, bank_account=bank_account, ifsc=ifsc,
+            marital_status=marital_status, gender=gender,
+            husband_name=husband_name, husband_employer=husband_employer)
+    finally:
+        conn.close()
+    return {"application_no": res["application_no"], "status": "PENDING"}

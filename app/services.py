@@ -477,3 +477,195 @@ def run_deemed_approval(conn, now=None, dry_run=False, sla=None, sms=None):
             except Exception:
                 pass
     return result
+
+
+# ---------------------------------------------------------------------------
+# OTP + application submission — the single source of truth for both the web
+# routes and the Citizen MCP server, so the two interfaces cannot diverge.
+# ---------------------------------------------------------------------------
+import random as _random  # noqa: E402
+
+
+def min_age():
+    return int(cfg("pension", "min_age", "MIN_AGE", "60"))
+
+
+def otp_validity_seconds():
+    return int(cfg("app", "otp_validity_seconds", "OTP_VALIDITY_SECONDS", "300"))
+
+
+def otp_max_attempts():
+    return int(cfg("app", "otp_max_attempts", "OTP_MAX_ATTEMPTS", "5"))
+
+
+def otp_send_limit():
+    return int(cfg("app", "otp_send_limit", "OTP_SEND_LIMIT", "5"))
+
+
+def new_application_no():
+    return "SSP" + now_ist().strftime("%y") + str(_random.randint(100000, 999999))
+
+
+class OtpError(Exception):
+    def __init__(self, code, user_message):
+        super().__init__(user_message)
+        self.code = code
+        self.user_message = user_message
+
+
+def request_otp(conn, mobile, send=None, now=None):
+    """Generate + store an OTP (per-mobile hourly rate limit), optionally sending
+    it via `send(mobile, text)`. Returns the code (callers must not leak it)."""
+    now = now or now_ist_naive()
+    cur = conn.cursor()
+    cur.execute("SELECT count(*) FROM otps WHERE mobile = %s AND created_at > %s",
+                (mobile, now - timedelta(hours=1)))
+    if cur.fetchone()[0] >= otp_send_limit():
+        cur.close()
+        raise OtpError("rate_limited", "Too many OTP requests for this number. "
+                       "Please wait a little while before requesting another OTP.")
+    code = str(_random.randint(100000, 999999))
+    cur.execute("INSERT INTO otps (mobile, code, created_at) VALUES (%s,%s,%s)",
+                (mobile, code, now))
+    conn.commit()
+    cur.close()
+    if send:
+        send(mobile, "Your Sewa Setu OTP is %s. Valid for 5 minutes." % code)
+    return code
+
+
+def verify_otp(conn, mobile, code, now=None):
+    """Validate the latest OTP for a mobile: single-use, attempt-limited, and
+    time-limited (IST). Marks it used on success; raises OtpError otherwise."""
+    now = now or now_ist_naive()
+    cur = conn.cursor()
+    cur.execute("SELECT id, code, created_at, used, attempts FROM otps "
+                "WHERE mobile = %s ORDER BY id DESC LIMIT 1", (mobile,))
+    row = cur.fetchone()
+    if not row or row[3]:
+        cur.close()
+        raise OtpError("invalid", "Invalid OTP. Please request a new OTP.")
+    otp_id, otp_code, created_at, _used, attempts = row
+    if attempts >= otp_max_attempts():
+        cur.close()
+        raise OtpError("too_many_attempts",
+                       "Too many incorrect attempts. Please request a new OTP.")
+    if (now - created_at).total_seconds() > otp_validity_seconds():
+        cur.close()
+        raise OtpError("expired", "OTP expired. Please request a new OTP.")
+    if otp_code == code:
+        cur.execute("UPDATE otps SET used = TRUE WHERE id = %s", (otp_id,))
+        conn.commit()
+        cur.close()
+        return True
+    cur.execute("UPDATE otps SET attempts = attempts + 1 WHERE id = %s", (otp_id,))
+    conn.commit()
+    cur.close()
+    raise OtpError("mismatch", "Invalid OTP.")
+
+
+class SubmissionError(Exception):
+    """Base for application-submission failures; carries a citizen-facing message
+    and a stable `code`, and `where` ('form' | 'index') for the web redirect."""
+    code = "error"
+    where = "form"
+
+    def __init__(self, user_message, code=None, where=None):
+        super().__init__(user_message)
+        self.user_message = user_message
+        if code:
+            self.code = code
+        if where:
+            self.where = where
+
+
+def submit_application(conn, *, mobile, applicant_name, dob, village, block,
+                       bank_account, ifsc="", marital_status="", gender="",
+                       husband_name="", husband_employer="", doc_path="", now=None):
+    """Validate and insert one application (the shared core of the web form and
+    the Citizen MCP `submit_application` tool). Raises SubmissionError on any
+    rejection. Returns {"id", "application_no", "dob"}."""
+    now = now or now_ist()
+    name = sanitize_name(applicant_name or "")
+    village = (village or "").strip()
+    block = (block or "").strip()
+    bank_account = (bank_account or "").strip()
+    ifsc = (ifsc or "").strip().upper()
+    dob_raw = dob if not isinstance(dob, str) else dob.strip()
+
+    missing = [label for value, label in [
+        (name, "full name"), (dob_raw, "date of birth"), (village, "village/town"),
+        (block, "block"), (bank_account, "bank account number")] if not value]
+    if missing:
+        raise SubmissionError(
+            "Please fill in your " + ", ".join(missing) + " before submitting. "
+            "You can go back to the earlier steps to add them.", "missing_fields")
+
+    if marital_status == "Widowed" and (not husband_name or not husband_employer):
+        raise SubmissionError(
+            "For a widowed applicant, please provide the husband's name and his "
+            "last employer.", "widow_details")
+
+    if isinstance(dob_raw, str):
+        try:
+            dob_val = parse_dob(dob_raw)
+        except ValueError:
+            raise SubmissionError(
+                "Please enter your date of birth as DD/MM/YYYY (day first), for "
+                "example 05/03/1960 for 5 March 1960.", "dob_format")
+    else:
+        dob_val = dob_raw
+
+    if not is_eligible(dob_val, now.date(), min_age()):
+        raise SubmissionError(
+            "To be eligible, the applicant must be at least %d years old on the "
+            "date of application." % min_age(), "ineligible")
+
+    if now > scheme_deadline():
+        raise SubmissionError("The application deadline has passed.",
+                              "deadline", where="index")
+
+    cur = conn.cursor()
+    cur.execute("SELECT count(*) FROM applications WHERE mobile = %s "
+                "AND status <> 'WITHDRAWN'", (mobile,))
+    if cur.fetchone()[0] > 0:
+        cur.close()
+        raise SubmissionError("An application already exists for this mobile "
+                              "number. Duplicate applications are not permitted.",
+                              "duplicate", where="index")
+
+    new_id = app_no = None
+    for _ in range(5):  # regenerate on the rare application_no collision
+        try:
+            cur.execute("SAVEPOINT ins")
+            cur.execute(
+                "INSERT INTO applications (application_no, applicant_name, mobile, "
+                "dob, gender, marital_status, husband_name, husband_employer, "
+                "village, block, bank_account, ifsc, doc_path, status, submitted_at) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'PENDING',%s) "
+                "RETURNING id, application_no",
+                (new_application_no(), name, mobile, dob_val, gender, marital_status,
+                 husband_name, husband_employer, village, block, bank_account, ifsc,
+                 doc_path, now_ist_naive()))
+            new_id, app_no = cur.fetchone()
+            break
+        except psycopg2.IntegrityError as e:
+            cur.execute("ROLLBACK TO SAVEPOINT ins")
+            if "ux_app_mobile_active" in str(e):
+                cur.close(); conn.rollback()
+                raise SubmissionError("An application already exists for this "
+                                      "mobile number. Duplicate applications are "
+                                      "not permitted.", "duplicate", where="index")
+            # else application_no collision: loop and regenerate
+    if new_id is None:
+        cur.close(); conn.rollback()
+        raise SubmissionError("We could not submit your application just now. "
+                              "Please try again.", "retry")
+
+    cur.execute("SELECT count(*) FROM portal_users WHERE mobile = %s", (mobile,))
+    if cur.fetchone()[0] == 0:
+        cur.execute("INSERT INTO portal_users (mobile, password_hash) VALUES (%s,%s)",
+                    (mobile, hash_password(dob_val.strftime("%d%m%Y"))))
+    conn.commit()
+    cur.close()
+    return {"id": new_id, "application_no": app_no, "dob": dob_val}

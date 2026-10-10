@@ -51,6 +51,30 @@ def get_application_status(application_no: str, ctx: Context) -> dict:
     return mcp_tools.citizen_get_application_status(_auth(ctx), application_no)
 
 
+@citizen_mcp.tool()
+def request_otp(mobile: str) -> dict:
+    """Send a one-time password by SMS to start a pension application for this
+    mobile number. The code is delivered by SMS (not returned here)."""
+    return mcp_tools.citizen_request_otp(mobile)
+
+
+@citizen_mcp.tool()
+def submit_application(mobile: str, otp: str, applicant_name: str, dob: str,
+                       village: str, block: str, bank_account: str,
+                       ifsc: str = "", marital_status: str = "",
+                       gender: str = "", husband_name: str = "",
+                       husband_employer: str = "") -> dict:
+    """Submit a pension application after verifying the OTP sent to this mobile.
+
+    dob must be DD/MM/YYYY (day first). Returns the application number, or an
+    error explaining what to fix (wrong/expired OTP, under-age, duplicate, etc.).
+    """
+    return mcp_tools.citizen_submit_application(
+        mobile, otp, applicant_name, dob, village, block, bank_account,
+        ifsc=ifsc, marital_status=marital_status, gender=gender,
+        husband_name=husband_name, husband_employer=husband_employer)
+
+
 # ---- admin tools ----------------------------------------------------------
 
 @admin_mcp.tool()

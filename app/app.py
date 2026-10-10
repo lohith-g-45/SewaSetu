@@ -225,23 +225,15 @@ def apply():
             flash("The answer to the security question was incorrect. "
                   "Please try the new question below.")
             return render_template("apply.html", captcha_q=make_captcha())
+        # Per-mobile send rate limit + OTP insert + SMS (shared service layer).
         conn = get_db()
-        cur = conn.cursor()
-        # Per-mobile send rate limit (not global, so a month-end spike of
-        # distinct citizens is unaffected).
-        cur.execute("SELECT count(*) FROM otps WHERE mobile = %s AND created_at > %s",
-                    (mobile, services.now_ist_naive() - timedelta(hours=1)))
-        if cur.fetchone()[0] >= OTP_SEND_LIMIT_PER_HOUR:
-            cur.close(); put_db(conn)
-            flash("Too many OTP requests for this number. Please wait a little "
-                  "while before requesting another OTP.")
+        try:
+            services.request_otp(conn, mobile, send=send_sms)
+        except services.OtpError as e:
+            put_db(conn)
+            flash(e.user_message)
             return render_template("apply.html", captcha_q=make_captcha())
-        code = str(random.randint(100000, 999999))
-        cur.execute("INSERT INTO otps (mobile, code, created_at) VALUES (%s, %s, %s)",
-                    (mobile, code, services.now_ist_naive()))
-        conn.commit()
-        cur.close(); put_db(conn)
-        send_sms(mobile, "Your Sewa Setu OTP is %s. Valid for 5 minutes." % code)
+        put_db(conn)
         session.permanent = True
         session["apply_mobile"] = mobile
         return redirect(url_for("verify"))
@@ -262,33 +254,19 @@ def verify():
     if request.method == "POST":
         code = request.form.get("otp", "").strip()
         conn = get_db()
-        cur = conn.cursor()
-        cur.execute("SELECT id, code, created_at, used, attempts FROM otps "
-                    "WHERE mobile = %s ORDER BY id DESC LIMIT 1", (mobile,))
-        row = cur.fetchone()
-        if not row or row[3]:  # no OTP, or already used (single-use)
-            cur.close(); put_db(conn)
-            flash("Invalid OTP. Please request a new OTP.")
-            return redirect(url_for("apply"))
-        otp_id, otp_code, created_at, used, attempts = row
-        if attempts >= OTP_MAX_ATTEMPTS:
-            cur.close(); put_db(conn)
-            flash("Too many incorrect attempts. Please request a new OTP.")
-            return redirect(url_for("apply"))
-        if (services.now_ist_naive() - created_at).total_seconds() > OTP_VALIDITY_SECONDS:
-            cur.close(); put_db(conn)
-            flash("OTP expired. Please request a new OTP.")
-            return redirect(url_for("apply"))
-        if otp_code == code:
-            cur.execute("UPDATE otps SET used = TRUE WHERE id = %s", (otp_id,))
-            conn.commit()
-            cur.close(); put_db(conn)
-            session["verified_mobile"] = mobile
-            return redirect(url_for("form_step", step=1))
-        cur.execute("UPDATE otps SET attempts = attempts + 1 WHERE id = %s", (otp_id,))
-        conn.commit()
-        cur.close(); put_db(conn)
-        flash("Invalid OTP.")
+        try:
+            services.verify_otp(conn, mobile, code)
+        except services.OtpError as e:
+            put_db(conn)
+            flash(e.user_message)
+            # A missing/used/expired/exhausted OTP needs a fresh one; a single
+            # wrong digit just lets them retry on this page.
+            if e.code in ("invalid", "expired", "too_many_attempts"):
+                return redirect(url_for("apply"))
+            return render_template("verify.html", mobile=mobile)
+        put_db(conn)
+        session["verified_mobile"] = mobile
+        return redirect(url_for("form_step", step=1))
     return render_template("verify.html", mobile=mobile)
 
 
@@ -353,110 +331,40 @@ def declaration():
 
 
 def handle_submission():
-    # TODO: split this up some day. It grew. - RK, 09/2024
     mobile = session.get("verified_mobile")
     data = session.get("form_data", {})
     doc_path = session.get("doc_path", "")
 
-    name = sanitize_name(data.get("applicant_name", ""))
-    village = data.get("village", "").strip()
-    block = data.get("block", "").strip()
-    gender = data.get("gender", "")
-    marital = data.get("marital_status", "")
-    husband_name = data.get("husband_name", "")
-    husband_employer = data.get("husband_employer", "")
-    bank_account = data.get("bank_account", "").strip()
-    ifsc = data.get("ifsc", "").strip().upper()
-    dob_raw = data.get("dob", "").strip()
-
-    missing = [label for value, label in [
-        (name, "full name"), (dob_raw, "date of birth"), (village, "village/town"),
-        (block, "block"), (bank_account, "bank account number")] if not value]
-    if missing:
-        flash("Please fill in your " + ", ".join(missing) +
-              " before submitting. You can go back to the earlier steps to add them.")
-        return redirect(url_for("form_step", step=1))
-
-    if marital == "Widowed" and (not husband_name or not husband_employer):
-        flash("For a widowed applicant, please provide the husband's name and "
-              "his last employer.")
-        return redirect(url_for("form_step", step=1))
-
-    # Parse DD/MM/YYYY (the form's stated format); never silently swap day/month.
-    try:
-        dob = services.parse_dob(dob_raw)
-    except ValueError:
-        flash("Please enter your date of birth as DD/MM/YYYY (day first), "
-              "for example 05/03/1960 for 5 March 1960.")
-        return redirect(url_for("form_step", step=1))
-
-    # Eligibility is judged on the date of application (today, IST).
-    application_date = services.now_ist().date()
-    if not services.is_eligible(dob, application_date, MIN_AGE):
-        flash("To be eligible, the applicant must be at least %d years old on the "
-              "date of application." % MIN_AGE)
-        return redirect(url_for("form_step", step=1))
-
-    if services.now_ist() > SCHEME_DEADLINE:
-        flash("The application deadline has passed.")
-        return redirect(url_for("index"))
-
     conn = get_db()
-    cur = conn.cursor()
-
-    # Fast-path duplicate check (ignores WITHDRAWN, which frees the number). The
-    # unique index ux_app_mobile_active is the real guard against the race.
-    cur.execute("SELECT count(*) FROM applications WHERE mobile = %s "
-                "AND status <> 'WITHDRAWN'", (mobile,))
-    if cur.fetchone()[0] > 0:
-        cur.close(); put_db(conn)
-        flash("An application already exists for this mobile number. "
-              "Duplicate applications are not permitted.")
-        return redirect(url_for("index"))
-
-    new_id = None
-    for attempt in range(5):  # regenerate on the (rare) application_no collision
+    # Validation + insert live in the service layer, shared with the Citizen MCP
+    # server so the two interfaces can never diverge.
+    try:
+        result = services.submit_application(
+            conn, mobile=mobile,
+            applicant_name=data.get("applicant_name", ""),
+            dob=data.get("dob", "").strip(),
+            village=data.get("village", ""), block=data.get("block", ""),
+            bank_account=data.get("bank_account", ""), ifsc=data.get("ifsc", ""),
+            marital_status=data.get("marital_status", ""),
+            gender=data.get("gender", ""),
+            husband_name=data.get("husband_name", ""),
+            husband_employer=data.get("husband_employer", ""),
+            doc_path=doc_path)
+    except services.SubmissionError as e:
         try:
-            cur.execute("SAVEPOINT ins")
-            cur.execute(
-                """INSERT INTO applications
-                   (application_no, applicant_name, mobile, dob, gender, marital_status,
-                    husband_name, husband_employer, village, block, bank_account, ifsc,
-                    doc_path, status, submitted_at)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'PENDING',%s)
-                   RETURNING id""",
-                (new_application_no(), name, mobile, dob, gender, marital, husband_name,
-                 husband_employer, village, block, bank_account, ifsc, doc_path,
-                 services.now_ist_naive()))
-            new_id, app_no = cur.fetchone()[0], None
-            cur.execute("SELECT application_no FROM applications WHERE id = %s", (new_id,))
-            app_no = cur.fetchone()[0]
-            break
-        except psycopg2.IntegrityError as e:
-            cur.execute("ROLLBACK TO SAVEPOINT ins")
-            msg = str(e)
-            if "ux_app_mobile_active" in msg:
-                cur.close(); conn.rollback(); put_db(conn)
-                flash("An application already exists for this mobile number. "
-                      "Duplicate applications are not permitted.")
-                return redirect(url_for("index"))
-            # otherwise an application_no collision: loop and regenerate
-    if new_id is None:
-        cur.close(); conn.rollback(); put_db(conn)
-        flash("We could not submit your application just now. Please try again.")
-        return redirect(url_for("form_step", step=1))
+            conn.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        put_db(conn)
+        flash(e.user_message)
+        return redirect(url_for("index") if e.where == "index"
+                        else url_for("form_step", step=1))
 
-    # status portal account; initial password is DOB (DDMMYYYY) per dept.
-    # circular, but stored as a salted bcrypt hash (not plaintext/unsalted).
-    portal_pass = dob.strftime("%d%m%Y")
-    cur.execute("SELECT count(*) FROM portal_users WHERE mobile = %s", (mobile,))
-    if cur.fetchone()[0] == 0:
-        cur.execute("INSERT INTO portal_users (mobile, password_hash) VALUES (%s,%s)",
-                    (mobile, services.hash_password(portal_pass)))
-    conn.commit()
+    new_id, app_no = result["id"], result["application_no"]
 
     # Read the fields, then RELEASE the DB connection before the slow PDF work
     # so the pool is not held during rendering (the month-end exhaustion cause).
+    cur = conn.cursor()
     fields = fetch_ack_fields(cur, new_id)
     cur.close(); put_db(conn)
 
