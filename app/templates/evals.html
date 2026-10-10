@@ -1,42 +1,68 @@
 {% extends "base.html" %}
 {% block content %}
 <h2>System Evaluations</h2>
-<p>Automated behavioural checks run against the real service and MCP layers.
-This page is read-only and shows the most recent run.</p>
+<p>Two layers of automated evidence, run against the <b>real</b> service and the
+live MCP servers. This page is read-only and shows the most recent run.</p>
 
 {% if not data %}
   <div class="flash">No evaluation results are available yet. Run
-  <code>python evals/run_evals.py</code> to generate them.</div>
+  <code>python evals/run_evals.py</code> against a running instance to generate
+  them.</div>
 {% else %}
-  <table class="tbl" style="max-width:720px">
+  <table class="tbl" style="max-width:760px">
     <tr><th>Run at (UTC)</th><td>{{ data.generated_at }}</td></tr>
     <tr><th>Git commit</th><td><code>{{ data.git_sha[:12] }}</code></td></tr>
+    <tr><th>Target</th><td><code>{{ data.base_url }}</code></td></tr>
+    <tr><th>Agent mode</th><td>{{ data.agent_mode }}</td></tr>
     <tr><th>Result</th>
       <td><b style="color:{{ '#1a7f37' if data.failed == 0 else '#b00020' }}">
         {{ data.passed }}/{{ data.total }} passed</b>
         {% if data.failed %}&middot; {{ data.failed }} failed{% endif %}</td></tr>
   </table>
 
-  <table class="tbl" style="max-width:960px;margin-top:16px">
-    <tr><th>Status</th><th>Category</th><th>Check</th><th>ms</th></tr>
-    {% for c in data.cases %}
+  <h3 style="margin-top:22px">Agent scenarios (real MCP protocol)</h3>
+  <p style="max-width:760px">Each row is an agent driving the running system over
+  the real MCP streamable-HTTP transport &mdash; the same tools an external AI
+  client would call. The trace is the actual tool calls, arguments, results and
+  latency; the transcript file under <code>evals/transcripts/</code> is the saved
+  run.</p>
+  <table class="tbl" style="max-width:980px">
+    <tr><th>Status</th><th>Category</th><th>Scenario</th><th>ms</th></tr>
+    {% for c in data.agent_scenarios %}
     <tr>
       <td style="white-space:nowrap;color:{{ '#1a7f37' if c.passed else '#b00020' }}">
         <b>{{ 'PASS' if c.passed else 'FAIL' }}</b></td>
       <td>{{ c.category }}</td>
       <td>
         {{ c.name }}
-        {% if c.error %}<br><small style="color:#b00020">{{ c.error }}</small>{% endif %}
+        <br><small style="color:{{ '#555' if c.passed else '#b00020' }}">{{ c.why }}</small>
         {% if c.trace %}
         <details style="margin-top:4px">
-          <summary style="cursor:pointer;font-size:13px">trace</summary>
-          <pre style="white-space:pre-wrap;font-size:12px;background:#f6f8fa;padding:8px;border-radius:4px">{% if c.trace.input is defined %}input:    {{ c.trace.input | tojson }}
-expected: {{ c.trace.expected | tojson }}
-actual:   {{ c.trace.actual | tojson }}{% else %}{{ c.trace | tojson }}{% endif %}</pre>
+          <summary style="cursor:pointer;font-size:13px">tool-call trace ({{ c.trace|length }})</summary>
+          <pre style="white-space:pre-wrap;font-size:12px;background:#f6f8fa;padding:8px;border-radius:4px">{% for e in c.trace %}{{ loop.index }}. {{ e.tool }}({{ e.args | tojson }})
+   {% if e.is_error %}&#10007; error: {{ e.error }}{% else %}&#10003; {{ e.result | tojson }}{% endif %}  [{{ e.latency_ms }} ms]
+{% endfor %}</pre>
         </details>
+        <small style="font-size:12px">transcript: <code>{{ c.transcript }}</code></small>
         {% endif %}
       </td>
-      <td>{{ c.duration_ms }}</td>
+      <td>{{ c.latency_ms }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+
+  <h3 style="margin-top:22px">Unit checks (service layer)</h3>
+  <p style="max-width:760px">Fast behavioural checks against the shared service
+  layer &mdash; the regression floor the portal and the MCP tools both sit on.</p>
+  <table class="tbl" style="max-width:980px">
+    <tr><th>Status</th><th>Check</th><th>ms</th></tr>
+    {% for u in data.unit_checks %}
+    <tr>
+      <td style="white-space:nowrap;color:{{ '#1a7f37' if u.passed else '#b00020' }}">
+        <b>{{ 'PASS' if u.passed else 'FAIL' }}</b></td>
+      <td>{{ u.name }}
+        {% if u.error %}<br><small style="color:#b00020">{{ u.error }}</small>{% endif %}</td>
+      <td>{{ u.duration_ms }}</td>
     </tr>
     {% endfor %}
   </table>

@@ -6,12 +6,21 @@ def test_evals_dashboard_renders_results(client, appmod, monkeypatch, tmp_path):
     results = {
         "generated_at": "2026-10-09T19:00:00+00:00",
         "git_sha": "abcdef1234567890",
+        "base_url": "http://127.0.0.1:8097",
+        "agent_mode": "scripted (no LLM key)",
         "total": 2, "passed": 2, "failed": 0,
-        "cases": [
-            {"name": "Deemed approval back-dated", "category": "Top-5 #1",
-             "passed": True, "error": None,
-             "trace": {"input": {"x": 1}, "expected": {"y": 2}, "actual": {"y": 2}},
-             "duration_ms": 3.1},
+        "agent_scenarios": [
+            {"name": "Elderly citizen applies with an Assamese name",
+             "category": "Apply (MCP)", "passed": True,
+             "why": "name stored intact, PENDING", "latency_ms": 410.0,
+             "transcript": "evals/transcripts/elderly.md",
+             "trace": [{"tool": "submit_application", "args": {"mobile": "900"},
+                        "is_error": False, "result": {"status": "PENDING"},
+                        "error": None, "latency_ms": 320.0}]},
+        ],
+        "unit_checks": [
+            {"name": "DOB parsed day-first", "passed": True, "error": None,
+             "duration_ms": 1.2},
         ],
     }
     f = tmp_path / "results.json"
@@ -21,7 +30,10 @@ def test_evals_dashboard_renders_results(client, appmod, monkeypatch, tmp_path):
     assert r.status_code == 200
     assert b"2/2 passed" in r.data
     assert b"abcdef123456" in r.data           # git sha shown
-    assert "Deemed approval back-dated".encode() in r.data
+    assert b"Agent scenarios" in r.data and b"Unit checks" in r.data
+    assert "Elderly citizen applies with an Assamese name".encode() in r.data
+    assert b"DOB parsed day-first" in r.data
+    assert b"submit_application" in r.data      # tool-call trace rendered
 
 
 def test_evals_dashboard_handles_missing_file(client, appmod, monkeypatch):
