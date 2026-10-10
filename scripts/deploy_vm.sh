@@ -42,6 +42,16 @@ free -h || true
 [ -f .env ] || { echo "ERROR: copy .env.example to .env and fill it in first"; exit 1; }
 export GIT_SHA="${GIT_SHA:-$(git rev-parse HEAD 2>/dev/null || echo unknown)}"
 
+# Persist the resolved commit into .env so compose uses it for the build arg AND
+# the runtime env, and /healthz and /evals always report the deployed SHA — even
+# on a later plain `docker compose up` without this script's exported GIT_SHA.
+if grep -qE '^GIT_SHA=' .env; then
+  sed -i.bak -E "s|^GIT_SHA=.*|GIT_SHA=${GIT_SHA}|" .env && rm -f .env.bak
+else
+  printf 'GIT_SHA=%s\n' "$GIT_SHA" >> .env
+fi
+echo "==> pinned GIT_SHA=${GIT_SHA} in .env"
+
 # Build one image at a time (COMPOSE_PARALLEL_LIMIT=1) and keep pip/compiler
 # single-threaded so peak build memory stays low on a tiny box.
 echo "==> building images (low parallelism)"
