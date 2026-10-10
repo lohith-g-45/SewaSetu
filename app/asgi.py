@@ -15,7 +15,32 @@ import contextlib
 
 from starlette.applications import Starlette
 from starlette.routing import Mount
+from starlette.middleware import Middleware
 from a2wsgi import WSGIMiddleware
+
+
+class NormalizeMcpPath:
+    """Make the MCP endpoints reachable without the trailing slash.
+
+    The MCP apps are mounted at ``/mcp/citizen`` and ``/mcp/admin`` with their
+    route at ``/``, so only the slashed paths match and the bare paths 404. We
+    rewrite the bare path to the slashed one in-process (no redirect), so a POST
+    keeps its method and body — safe for MCP clients that don't follow redirects.
+    """
+
+    _BARE = {"/mcp/citizen", "/mcp/admin"}
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http" and scope.get("path") in self._BARE:
+            scope = dict(scope)
+            scope["path"] = scope["path"] + "/"
+            raw = scope.get("raw_path")
+            if raw:
+                scope["raw_path"] = raw + b"/"
+        await self.app(scope, receive, send)
 
 from mcp_server import citizen_mcp, admin_mcp, build_transport_security
 import app as flask_module
@@ -46,6 +71,7 @@ async def lifespan(_app):
 
 application = Starlette(
     lifespan=lifespan,
+    middleware=[Middleware(NormalizeMcpPath)],
     routes=[
         Mount("/mcp/citizen", app=citizen_app),
         Mount("/mcp/admin", app=admin_app),
