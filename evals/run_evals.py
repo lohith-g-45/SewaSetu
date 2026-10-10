@@ -48,8 +48,18 @@ ADMIN_TOKEN = os.environ.get("ADMIN_MCP_TOKEN", "evals-admin")
 CITIZEN = BASE + "/mcp/citizen/"
 ADMIN = BASE + "/mcp/admin/"
 
-TRANSCRIPTS = ROOT / "evals" / "transcripts"
+# Where to write results. Defaults to the repo, but a live run on the VM points
+# this at the volume the deployed /evals dashboard serves.
+RESULTS_OUT = pathlib.Path(os.environ.get(
+    "EVAL_RESULTS_OUT", str(ROOT / "evals" / "results.json")))
+TRANSCRIPTS = RESULTS_OUT.parent / "transcripts"
 TRANSCRIPTS.mkdir(parents=True, exist_ok=True)
+
+# Optional: a non-destructive probe of the real public deployment. The agent
+# scenarios seed/truncate their DB, so they run against an isolated instance;
+# this probe hits the live URL read-only to prove the public endpoint itself
+# works (no 421, authz enforced) — the check that would have caught the outage.
+LIVE_PROBE_URL = os.environ.get("EVAL_LIVE_PROBE_URL", "").rstrip("/")
 
 
 # ---- DB helpers (operator side) ------------------------------------------
@@ -441,26 +451,70 @@ async def run_agent_scenarios():
     return results
 
 
+async def live_endpoint_checks(url):
+    """Non-destructive probe of the real public deployment: both MCP endpoints
+    must complete an initialize (a 421 is a FAIL), and unauthenticated tool
+    calls must be refused. Touches no data, so it is safe against production."""
+    out = []
+
+    async def probe(label, endpoint, tool, args):
+        full = url + endpoint
+        t0 = time.time()
+        try:
+            async with Agent(full) as a:   # no Authorization header
+                out.append({"name": "%s endpoint: MCP initialize over %s" % (label, full),
+                            "passed": True, "why": "initialize succeeded (Host accepted, no 421)",
+                            "latency_ms": round((time.time() - t0) * 1000, 1)})
+                r = await a.call(tool, args)
+                txt = (r.get("error") or "")
+                looks_auth = any(k in txt.lower()
+                                 for k in ("authorization", "token", "auth", "unauthor"))
+                out.append({
+                    "name": "%s endpoint: %s without credentials is refused" % (label, tool),
+                    "passed": bool(r["is_error"] and looks_auth),
+                    "why": ("rejected: %r" % txt[:80]) if r["is_error"]
+                           else "SERVED without credentials (leak!)",
+                    "latency_ms": r["latency_ms"]})
+        except Exception as e:  # noqa: BLE001
+            msg = str(e)
+            why = ("421 Invalid Host — allowed_hosts misconfigured for this URL"
+                   if ("421" in msg or "Invalid Host" in msg)
+                   else "transport error: %s: %s" % (type(e).__name__, msg[:100]))
+            out.append({"name": "%s endpoint: MCP initialize over %s" % (label, full),
+                        "passed": False, "why": why,
+                        "latency_ms": round((time.time() - t0) * 1000, 1)})
+
+    await probe("citizen", "/mcp/citizen/", "list_my_applications", {})
+    await probe("admin", "/mcp/admin/", "list_pending", {"limit": 1})
+    return out
+
+
 def main():
     agent_results = asyncio.run(run_agent_scenarios())
     units = unit_checks()
-    all_pass = (sum(1 for r in agent_results if r["passed"]) + sum(1 for u in units if u["passed"]))
-    all_total = len(agent_results) + len(units)
+    live = asyncio.run(live_endpoint_checks(LIVE_PROBE_URL)) if LIVE_PROBE_URL else []
+    all_pass = (sum(1 for r in agent_results if r["passed"])
+                + sum(1 for u in units if u["passed"])
+                + sum(1 for c in live if c["passed"]))
+    all_total = len(agent_results) + len(units) + len(live)
     out = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "git_sha": _git_sha(),
-        "base_url": BASE,
+        "base_url": LIVE_PROBE_URL or BASE,
+        "agent_target": BASE,
         "agent_mode": "scripted (no LLM key)" if not os.environ.get("EVAL_AGENT_API_KEY")
                       else "llm",
         "total": all_total, "passed": all_pass, "failed": all_total - all_pass,
+        "live_endpoint": live,
         "agent_scenarios": agent_results,
         "unit_checks": units,
     }
-    dest = ROOT / "evals" / "results.json"
-    dest.write_text(json.dumps(out, indent=2, ensure_ascii=False))
+    RESULTS_OUT.parent.mkdir(parents=True, exist_ok=True)
+    RESULTS_OUT.write_text(json.dumps(out, indent=2, ensure_ascii=False))
     print(json.dumps({k: out[k] for k in ("generated_at", "git_sha", "base_url",
-                                          "agent_mode", "total", "passed", "failed")},
+                                          "agent_target", "total", "passed", "failed")},
                      indent=2, ensure_ascii=False))
+    print("results: %s" % RESULTS_OUT)
     return 0 if out["failed"] == 0 else 1
 
 

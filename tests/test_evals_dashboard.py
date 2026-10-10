@@ -6,9 +6,15 @@ def test_evals_dashboard_renders_results(client, appmod, monkeypatch, tmp_path):
     results = {
         "generated_at": "2026-10-09T19:00:00+00:00",
         "git_sha": "abcdef1234567890",
-        "base_url": "http://127.0.0.1:8097",
+        "base_url": "https://34.100.253.46.sslip.io",
+        "agent_target": "http://127.0.0.1:8097",
         "agent_mode": "scripted (no LLM key)",
-        "total": 2, "passed": 2, "failed": 0,
+        "total": 3, "passed": 3, "failed": 0,
+        "live_endpoint": [
+            {"name": "citizen endpoint: MCP initialize over https://34.100.253.46.sslip.io/mcp/citizen/",
+             "passed": True, "why": "initialize succeeded (Host accepted, no 421)",
+             "latency_ms": 120.0},
+        ],
         "agent_scenarios": [
             {"name": "Elderly citizen applies with an Assamese name",
              "category": "Apply (MCP)", "passed": True,
@@ -28,8 +34,9 @@ def test_evals_dashboard_renders_results(client, appmod, monkeypatch, tmp_path):
     monkeypatch.setattr(appmod, "EVALS_PATH", str(f))
     r = client.get("/evals")
     assert r.status_code == 200
-    assert b"2/2 passed" in r.data
+    assert b"3/3 passed" in r.data
     assert b"abcdef123456" in r.data           # git sha shown
+    assert b"Live endpoint" in r.data          # live probe section rendered
     assert b"Agent scenarios" in r.data and b"Unit checks" in r.data
     assert "Elderly citizen applies with an Assamese name".encode() in r.data
     assert b"DOB parsed day-first" in r.data

@@ -13,12 +13,36 @@ live MCP servers. This page is read-only and shows the most recent run.</p>
     <tr><th>Run at (UTC)</th><td>{{ data.generated_at }}</td></tr>
     <tr><th>Git commit</th><td><code>{{ data.git_sha[:12] }}</code></td></tr>
     <tr><th>Target</th><td><code>{{ data.base_url }}</code></td></tr>
+    {% if data.agent_target and data.agent_target != data.base_url %}
+    <tr><th>Agent scenarios ran against</th><td><code>{{ data.agent_target }}</code>
+      (isolated instance of the deployed image; agent scenarios seed/truncate,
+      so they never touch production)</td></tr>
+    {% endif %}
     <tr><th>Agent mode</th><td>{{ data.agent_mode }}</td></tr>
     <tr><th>Result</th>
       <td><b style="color:{{ '#1a7f37' if data.failed == 0 else '#b00020' }}">
         {{ data.passed }}/{{ data.total }} passed</b>
         {% if data.failed %}&middot; {{ data.failed }} failed{% endif %}</td></tr>
   </table>
+
+  {% if data.live_endpoint %}
+  <h3 style="margin-top:22px">Live endpoint (public deployment)</h3>
+  <p style="max-width:760px">Non-destructive probe of the real public URL above:
+  both MCP endpoints must complete an <code>initialize</code> (a 421 "Invalid
+  Host" is a FAIL) and refuse unauthenticated tool calls. This is the check that
+  would have caught the host-header outage.</p>
+  <table class="tbl" style="max-width:980px">
+    <tr><th>Status</th><th>Check</th><th>ms</th></tr>
+    {% for c in data.live_endpoint %}
+    <tr>
+      <td style="white-space:nowrap;color:{{ '#1a7f37' if c.passed else '#b00020' }}">
+        <b>{{ 'PASS' if c.passed else 'FAIL' }}</b></td>
+      <td>{{ c.name }}<br><small style="color:{{ '#555' if c.passed else '#b00020' }}">{{ c.why }}</small></td>
+      <td>{{ c.latency_ms }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
 
   <h3 style="margin-top:22px">Agent scenarios (real MCP protocol)</h3>
   <p style="max-width:760px">Each row is an agent driving the running system over
