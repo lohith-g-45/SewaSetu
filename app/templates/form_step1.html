@@ -21,11 +21,32 @@
     <option {% if data.get('marital_status')=='Unmarried' %}selected{% endif %}>Unmarried</option>
     <option {% if data.get('marital_status')=='Widowed' %}selected{% endif %}>Widowed</option>
   </select>
-  <label>Husband's Name</label>
-  <input type="text" name="husband_name" value="{{ data.get('husband_name','') }}">
-  <label>Husband's Current Employer</label>
-  <input type="text" name="husband_employer" value="{{ data.get('husband_employer','') }}">
-  <p class="note">Fields marked above are mandatory as applicable.</p>
+  <div id="widow-fields">
+    <label>Late husband's name (for widows only)</label>
+    <input type="text" name="husband_name" value="{{ data.get('husband_name','') }}">
+    <label>Late husband's last employer (for widows only)</label>
+    <input type="text" name="husband_employer" value="{{ data.get('husband_employer','') }}">
+    <p class="note">Required only for a widowed applicant.</p>
+  </div>
   <p><button class="btn" type="submit">Save &amp; Continue</button></p>
 </form>
+
+<script>
+// Progressive enhancement: the widow-only fields start visible (so the form
+// still works with JS disabled) and are hidden unless Gender=Female AND
+// Marital Status=Widowed. The server-side rule is unchanged.
+(function () {
+  var box = document.getElementById("widow-fields");
+  var gender = document.querySelector("select[name=gender]");
+  var marital = document.querySelector("select[name=marital_status]");
+  if (!box || !gender || !marital) return;
+  function sync() {
+    var show = gender.value === "Female" && marital.value === "Widowed";
+    box.style.display = show ? "" : "none";
+  }
+  gender.addEventListener("change", sync);
+  marital.addEventListener("change", sync);
+  sync();
+})();
+</script>
 {% endblock %}
