@@ -275,6 +275,38 @@ def session_lifetime():
     return int(cfg("app", "session_lifetime", "SESSION_LIFETIME", "3600"))
 
 
+def mcp_allowed_hosts():
+    """Return (allowed_hosts, allowed_origins) for MCP DNS-rebinding protection.
+
+    The MCP SDK's default (``host=127.0.0.1``) allows only localhost, so behind
+    a real domain every request is rejected with 421 "Invalid Host header". We
+    keep DNS-rebinding protection ON but add the deployment's own host
+    (``SITE_ADDRESS``) and any extra hosts (``MCP_ALLOWED_HOSTS``, comma-sep),
+    alongside the internal names used by container health checks and the docker
+    network. Each host is allowed bare and with any port (``host:*``), since
+    Caddy may or may not forward the ``:443`` suffix.
+    """
+    hosts = {"127.0.0.1", "localhost", "[::1]", "app", "app:8000",
+             "127.0.0.1:*", "localhost:*", "[::1]:*", "app:*"}
+    origins = {"http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*",
+               "https://127.0.0.1:*", "https://localhost:*"}
+    site = cfg("app", "site_address", "SITE_ADDRESS", "") or ""
+    extra = cfg("app", "mcp_allowed_hosts", "MCP_ALLOWED_HOSTS", "") or ""
+    for raw in [site] + extra.split(","):
+        raw = raw.strip()
+        if not raw or raw.startswith(":"):   # ":80"/":443" local-bind form: no host
+            continue
+        h = raw.split("://", 1)[-1].split("/", 1)[0]          # strip scheme + path
+        host_only = h.rsplit(":", 1)[0] if (":" in h and not h.endswith("]")) else h
+        for candidate in {h, host_only}:
+            if not candidate:
+                continue
+            hosts.update([candidate, candidate + ":*"])
+            origins.update(["https://" + candidate, "https://" + candidate + ":*",
+                            "http://" + candidate, "http://" + candidate + ":*"])
+    return sorted(hosts), sorted(origins)
+
+
 def scheme_deadline():
     """The application window close instant, timezone-aware in IST.
 

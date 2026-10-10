@@ -54,6 +54,10 @@ services:
       SMS_GATEWAY_URL: http://smsgw:8025
       GIT_SHA: ${GIT_SHA:-unknown}
       UPLOAD_DIR: /var/sewasetu/uploads
+      # The MCP transport allows this host (plus internal names); without it the
+      # SDK defaults to localhost-only and 421s every external request.
+      SITE_ADDRESS: ${SITE_ADDRESS}
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-}
     depends_on:
       db:
         condition: service_healthy

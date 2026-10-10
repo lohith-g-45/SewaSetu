@@ -17,13 +17,20 @@ from starlette.applications import Starlette
 from starlette.routing import Mount
 from a2wsgi import WSGIMiddleware
 
-from mcp_server import citizen_mcp, admin_mcp
+from mcp_server import citizen_mcp, admin_mcp, build_transport_security
 import app as flask_module
+
+# DNS-rebinding protection stays ON, but with the deployment's own host added
+# (from SITE_ADDRESS) so external agents aren't 421'd. Without this the SDK
+# defaults to localhost-only and every request from a real domain fails.
+_transport_security = build_transport_security()
 
 # streamable_http_path="/" so the endpoint is exactly the mount path
 # (/mcp/citizen), not /mcp/citizen/mcp.
-citizen_app = citizen_mcp.streamable_http_app(streamable_http_path="/")
-admin_app = admin_mcp.streamable_http_app(streamable_http_path="/")
+citizen_app = citizen_mcp.streamable_http_app(
+    streamable_http_path="/", transport_security=_transport_security)
+admin_app = admin_mcp.streamable_http_app(
+    streamable_http_path="/", transport_security=_transport_security)
 
 
 @contextlib.asynccontextmanager

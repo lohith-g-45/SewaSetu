@@ -12,9 +12,26 @@ header as an identity assertion beyond what the signed/shared token proves.
 """
 from mcp.server.mcpserver import MCPServer, Context
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.transport_security import TransportSecuritySettings
 
 import mcp_tools
+import services
 from services import AuthError, OtpError, SubmissionError
+
+
+def build_transport_security():
+    """TransportSecuritySettings for the streamable-HTTP apps.
+
+    Keeps DNS-rebinding protection ON (do NOT disable it) but allows the
+    deployment's own host from the environment, so external agents can connect
+    while a forged Host is still rejected with 421. See services.mcp_allowed_hosts.
+    """
+    hosts, origins = services.mcp_allowed_hosts()
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=hosts,
+        allowed_origins=origins,
+    )
 
 
 def _auth(ctx):
