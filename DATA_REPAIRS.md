@@ -127,3 +127,20 @@ they stay flagged for re-verification rather than being treated as complete.
   INVESTIGATION.md); they are not rewritten.
 - **Truncated names** are never reconstructed — only flagged.
 - **Under-60 overdue applications** are never auto-approved — only flagged.
+
+---
+
+## Running on deploy
+
+The repair is idempotent and runs automatically on the VM. The container
+entrypoint, after applying migrations:
+
+1. runs the deemed-approval catch-up **with SMS** (`scripts/deemed_approval.py`),
+2. then `scripts/repair_data.py --names-only`, which adds the name repairs/flags
+   that would otherwise never happen on the VM.
+
+Both are safe to run on every restart — a second run is a no-op (proven by
+`tests/test_data_repair.py::test_deploy_repair_is_idempotent_on_rerun`). The
+script logs before/after counts, e.g. on first boot against the seed:
+`name_review_flagged 0 → 495` (60 mojibake repaired); on the next boot the delta
+is zero.
