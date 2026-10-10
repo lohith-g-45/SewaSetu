@@ -50,12 +50,20 @@ import app as flask_module
 # defaults to localhost-only and every request from a real domain fails.
 _transport_security = build_transport_security()
 
+# stateless_http=True: no per-session server state, so requests are independent
+# and work across multiple gunicorn workers. With stateful sessions, a session
+# created on one worker is unknown to the next (the deployment runs >1 worker),
+# which 404'd follow-up/termination requests and crashed clients mid-session.
+# json_response=True returns plain JSON rather than an SSE stream, which suits
+# these request/response tools and makes the endpoints curl-testable.
 # streamable_http_path="/" so the endpoint is exactly the mount path
 # (/mcp/citizen), not /mcp/citizen/mcp.
 citizen_app = citizen_mcp.streamable_http_app(
-    streamable_http_path="/", transport_security=_transport_security)
+    streamable_http_path="/", transport_security=_transport_security,
+    stateless_http=True, json_response=True)
 admin_app = admin_mcp.streamable_http_app(
-    streamable_http_path="/", transport_security=_transport_security)
+    streamable_http_path="/", transport_security=_transport_security,
+    stateless_http=True, json_response=True)
 
 
 @contextlib.asynccontextmanager
