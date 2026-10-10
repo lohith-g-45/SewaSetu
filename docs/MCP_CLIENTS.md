@@ -2,14 +2,15 @@
 
 ## Public endpoints (exact URLs)
 
-The **trailing slash is required** — the servers are mounted at these exact
-paths and `/mcp/citizen` (no slash) returns 404 with **no redirect**, so a
-client must use the slash:
+The canonical URLs carry a trailing slash, but the slash-less form works too
+(the server rewrites it in-process, no redirect), so either reaches the server:
 
 | Server | URL | Auth |
 |---|---|---|
 | Citizen | `https://34.100.253.46.sslip.io/mcp/citizen/` | `Authorization: Bearer <citizen token>` |
 | Admin | `https://34.100.253.46.sslip.io/mcp/admin/` | `Authorization: Bearer <ADMIN_MCP_TOKEN>` |
+
+(`/mcp/citizen` and `/mcp/admin` without the slash resolve to the same servers.)
 
 Transport is MCP **streamable HTTP**. DNS-rebinding protection is on; the server
 accepts its own host (`SITE_ADDRESS`) and rejects a forged `Host` with 421.

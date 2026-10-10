@@ -95,10 +95,11 @@ nightly deemed-approval runs at 02:00 IST via the scheduler container's cron.
 
 ## MCP clients
 
-Both MCP servers are reachable at (trailing slash required, no redirect):
+Both MCP servers are reachable at (either form — the slash-less path is
+rewritten in-process, no redirect):
 
-- `https://$SITE_ADDRESS/mcp/citizen/`
-- `https://$SITE_ADDRESS/mcp/admin/`
+- `https://$SITE_ADDRESS/mcp/citizen/`  (or `/mcp/citizen`)
+- `https://$SITE_ADDRESS/mcp/admin/`  (or `/mcp/admin`)
 
 DNS-rebinding protection stays on; the app allows its own host via `SITE_ADDRESS`
 (passed through `docker-compose.yml`). If you ever see **421 "Invalid Host
@@ -106,21 +107,34 @@ header"**, `SITE_ADDRESS` is missing or wrong in the app container's env — fix
 `.env` and `docker compose up -d app`. Client config JSON (MCP Inspector,
 Claude Desktop) and how to get tokens are in `docs/MCP_CLIENTS.md`.
 
-## Running the evals against the live deployment
+## Running the evals on the live VM
 
-The `/evals` dashboard must show a run made against the **live** deployment over
-its public URL, not a localhost run — that is the only run that would have
-caught the 421. On the VM (where you have both the public URL and the DB):
+The `/evals` dashboard should show a run made on the live VM, including a
+non-destructive probe of the public URL — the check that would have caught the
+421. One command does it, in Docker, with no Python on the host and no git push:
 
 ```bash
-EVAL_BASE_URL="https://$SITE_ADDRESS" \
-EVAL_BLACKBOX_DSN="$(grep -E '^DATABASE_URL=' .env | cut -d= -f2- || echo 'host=127.0.0.1 ...')" \
-SECRET_KEY="$SECRET_KEY" ADMIN_MCP_TOKEN="$ADMIN_MCP_TOKEN" \
-python evals/run_evals.py
+./scripts/run_live_evals.sh
 ```
 
-This drives the 10 agent scenarios over the public MCP transport (through
-Caddy), so a Host/allowed-hosts regression fails the evals. Commit the resulting
-`evals/results.json` + transcripts; its `base_url` records the live URL it ran
-against. (The copy committed from CI/dev records a localhost `base_url` — replace
-it with a live run after deploy.)
+It reads `.env`, then runs a one-off container of the deployed image that:
+- creates an **isolated** eval database (production data is never touched),
+- runs the 10 agent scenarios + 9 unit checks against a throwaway instance of
+  the same image on that eval DB,
+- runs a **live probe** against `https://$SITE_ADDRESS` (MCP `initialize` on
+  both endpoints — a 421 is a FAIL — plus unauthenticated calls refused),
+- writes `results.json` to the `evalresults` volume that the running app serves,
+  so `https://$SITE_ADDRESS/evals` updates immediately.
+
+Why the agent scenarios don't run against the public URL directly: they seed and
+**truncate** their database, which against production would wipe the real data.
+So they run on the isolated eval DB via the same image, while the public
+endpoint is exercised by the non-destructive probe.
+
+To commit that live run into the repo afterwards, the script prints the copy
+commands:
+
+```bash
+docker compose cp app:/var/sewasetu/evals/results.json evals/results.json
+docker compose cp app:/var/sewasetu/evals/transcripts/. evals/transcripts/
+```

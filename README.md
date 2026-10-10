@@ -76,11 +76,12 @@ the web routes:
 - **Admin** — `/mcp/admin/` — list pending, approve/reject, run deemed approval.
   Requires the `ADMIN_MCP_TOKEN` bearer token.
 
-The **trailing slash is required** (`/mcp/citizen` → 404, no redirect). DNS-
-rebinding protection is on, so the app must know its own host: set
-`SITE_ADDRESS` (done for you in `docker-compose.yml`), or every external request
-gets `421 Invalid Host header`. Client config (MCP Inspector, Claude Desktop)
-and token instructions are in `docs/MCP_CLIENTS.md`.
+Either URL form works — `/mcp/citizen/` or `/mcp/citizen` (the server rewrites
+the slash-less path in-process, no redirect). DNS-rebinding protection is on, so
+the app must know its own host: set `SITE_ADDRESS` (done for you in
+`docker-compose.yml`), or every external request gets `421 Invalid Host header`.
+Client config (MCP Inspector, Claude Desktop) and token instructions are in
+`docs/MCP_CLIENTS.md`.
 
 Authorization is enforced and tested: a citizen can never read another citizen's
 data or invoke an admin tool (`tests/test_mcp_authz.py`), and the deployment's
