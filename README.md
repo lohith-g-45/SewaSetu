@@ -76,8 +76,10 @@ the web routes:
 - **Admin** — `/mcp/admin/` — list pending, approve/reject, run deemed approval.
   Requires the `ADMIN_MCP_TOKEN` bearer token.
 
-Either URL form works — `/mcp/citizen/` or `/mcp/citizen` (the server rewrites
-the slash-less path in-process, no redirect). DNS-rebinding protection is on, so
+The servers run **stateless** (no per-session state), so they work correctly
+behind multiple gunicorn workers; requests return plain JSON. Either URL form
+works — `/mcp/citizen/` or `/mcp/citizen` (the server rewrites the slash-less
+path in-process, no redirect). DNS-rebinding protection is on, so
 the app must know its own host: set `SITE_ADDRESS` (done for you in
 `docker-compose.yml`), or every external request gets `421 Invalid Host header`.
 Client config (MCP Inspector, Claude Desktop) and token instructions are in
