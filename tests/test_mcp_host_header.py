@@ -76,3 +76,18 @@ def test_localhost_still_allowed_for_internal_healthchecks():
     code, body = _post_initialize("34.100.253.46.sslip.io",
                                   "127.0.0.1:8000", "/mcp/citizen/")
     assert code == 200 and '"result"' in body
+
+
+# The trailing slash is a trap: an assessor typing /mcp/citizen (no slash) must
+# still reach the server, not get a 404. We route the bare path to the same MCP
+# app in-process (no redirect), so a POST with its body still works.
+def test_citizen_without_trailing_slash_works():
+    site = "34.100.253.46.sslip.io"
+    code, body = _post_initialize(site, site, "/mcp/citizen")
+    assert code == 200 and '"result"' in body, "bare /mcp/citizen did not reach the MCP app"
+
+
+def test_admin_without_trailing_slash_works():
+    site = "34.100.253.46.sslip.io"
+    code, body = _post_initialize(site, site, "/mcp/admin")
+    assert code == 200 and '"result"' in body, "bare /mcp/admin did not reach the MCP app"
