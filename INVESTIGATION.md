@@ -247,3 +247,52 @@ Data-repair counts are in **DATA_REPAIRS.md**; the load-test before/after is in
 - **Did not change the citizen login contract** — existing citizens still log in
   with mobile + DOB; the legacy hash is transparently upgraded to bcrypt on a
   successful login, and hardening (lockout, OTP reset) was added *around* it.
+
+---
+
+# Black-box verification (does the bug actually reproduce?)
+
+The test→fix commits above are honest about *when* each test was written, but a
+test that fails on the inherited code only with `ImportError` (because the new
+function doesn't exist yet) does **not** prove the bug was real. To prove it, the
+black-box suite in `tests/blackbox/` uses **only HTTP routes and DB state that
+exist in both code bases** and encodes the *correct* behaviour, so each test
+**fails on the untouched inherited app and passes on the fixed app**.
+
+Run it yourself:
+
+```bash
+./scripts/verify_against_inherited.sh     # worktree @ de92004 vs main
+```
+
+It checks out the inherited first commit into a git worktree, runs
+`tests/blackbox` against it (must FAIL) and against `main` (must PASS), and saves
+the raw pytest output to `docs/verification/inherited.txt` and `fixed.txt`.
+
+## Result (reproduced)
+
+| Scenario (black-box, HTTP+DB only) | Inherited (de92004) | Fixed (main) |
+|---|---|---|
+| IDOR — anonymous `GET /ack/<id>.pdf` | **served the PDF** (leak) | redirected to login |
+| Deemed-approval nightly job | **crashed** (missing `settings.ini`) → stays PENDING | → `DEEMED_APPROVED` |
+| `POST /admin/approve` as a logged-in citizen | **approved** (checks `logged_in` only) | stays PENDING (admin required) |
+| SQLi in `/status/reset` (lone `'`) | **`SyntaxError: unterminated quoted string`** (500) | handled, no error |
+| Login failure message | **"Something went wrong"** | specific, plain-language message |
+| Assamese name on submission | **truncated** to `প্ৰণৱ ক` (20 bytes) | stored intact |
+| DOB `05/03/1960` | **stored 1960-05-03** (3 May) | 1960-03-05 (5 March) |
+
+**7 failed on inherited, 7 passed on main.** The raw output is in
+`docs/verification/`.
+
+## Scenarios not in the HTTP black-box set (and why)
+
+- **Month-end connection exhaustion (#4)** — a concurrency effect, not
+  single-threaded-deterministic over the test client. It is proved black-box by
+  the Locust load test run against **both** builds: the inherited build fails
+  2.06% of requests with `FATAL: sorry, too many clients already`; the fixed
+  build 0%. See `LOAD_TEST.md`.
+- **Duplicate-application race / app-number collision** — a timing race; the
+  unit suite (`tests/test_duplicates.py`) pins the fixed invariant (one active
+  row, no collision) and the unique partial index enforces it.
+- **IST deadline cutoff** — needs control of wall-clock time; covered by
+  `tests/test_timezone.py` at the service layer.

@@ -32,18 +32,32 @@ IDs are effectively random, not a dense sequence. The real vulnerability was the
 checks, not "obfuscate the IDs". Reporting the wrong root cause would have led to
 security theatre (e.g. UUIDs) while leaving the actual hole open.
 
-### 2. MCP SDK API assumption — wrong version shape
+### 2. Test-first that didn't actually prove the bug — caught in review
+The top-5 fixes were committed test-first, but at several of the *test* commits
+(#1, #3, #4, #5, plus admin-authz and withdraw) the new tests failed only with
+`ImportError`/`ModuleNotFoundError` — because the function under test didn't
+exist yet. That proves the test references a missing symbol, **not** that the
+inherited code had the bug. A few others (duplicates, timezone, UX) even put the
+test and fix in one commit. The human reviewer caught this. The fix: a
+**black-box** regression suite (`tests/blackbox/`) that uses only HTTP routes and
+DB columns present in *both* code bases, and `scripts/verify_against_inherited.sh`
+which runs it against the untouched inherited commit (must FAIL) and `main` (must
+PASS), with the raw output saved to `docs/verification/`. That is what actually
+proves each bug was real. Lesson: "the test is red" is not enough — it must be
+red *for the right reason*.
+
+### 3. MCP SDK API assumption — wrong version shape
 The first attempt used `mcp.server.fastmcp.FastMCP`. The installed SDK is MCP
 2.x, where that was renamed to `MCPServer` with a changed API. Caught at import;
 switched to the 2.x API (`MCPServer`, `Context.headers`, `streamable_http_app`).
 
-### 3. Streamable-HTTP routing — silent 404
+### 4. Streamable-HTTP routing — silent 404
 Mounting the MCP apps at `/mcp/citizen` initially returned "Not Found" on the
 MCP `initialize` call. The cause was the mount/inner-path interaction; the
 canonical endpoint needs a trailing slash (`/mcp/citizen/`). Found by running a
 real MCP client against the server rather than assuming it worked.
 
-### 4. The "fixed" app still failed the load test — not reported as a win
+### 5. The "fixed" app still failed the load test — not reported as a win
 The first load-test run of the fixed app still produced **69 errors (0.52%)**.
 Rather than present that as success, the logs were read: psycopg2's
 `ThreadedConnectionPool` was raising `trying to put unkeyed connection` under
@@ -52,7 +66,7 @@ tolerates the bookkeeping error, plus a `get_db` that queues) was added
 test-first, and only then did the load test show **0 errors**. The numbers in
 `LOAD_TEST.md` are from that corrected run.
 
-### 5. Connection-exhaustion mechanism — initially mis-modelled
+### 6. Connection-exhaustion mechanism — initially mis-modelled
 The first mental model was "sync workers hold one connection each, so you'd need
 100+ workers to exhaust Postgres". That's incomplete: the exhaustion shows up
 with **threaded** workers (many concurrent requests per process, each opening a

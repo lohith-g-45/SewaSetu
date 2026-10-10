@@ -1,0 +1,12 @@
+
+================ FIXED / main (expect PASS) ================
+============================= test session starts ==============================
+platform linux -- Python 3.13.16, pytest-9.1.1, pluggy-1.6.0
+rootdir: /home/claude/sewasetu
+configfile: pytest.ini
+plugins: locust-2.46.7, anyio-4.15.1
+collected 7 items
+
+tests/blackbox/test_regressions.py .......                               [100%]
+
+============================== 7 passed in 1.98s ===============================

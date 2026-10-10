@@ -1,0 +1,214 @@
+
+================ INHERITED (expect FAIL) ================
+============================= test session starts ==============================
+platform linux -- Python 3.13.16, pytest-9.1.1, pluggy-1.6.0
+rootdir: /home/claude/sewasetu
+configfile: pytest.ini
+plugins: locust-2.46.7, anyio-4.15.1
+collected 7 items
+
+tests/blackbox/test_regressions.py FFFFFFF                               [100%]
+
+=================================== FAILURES ===================================
+___________ test_anonymous_cannot_download_another_citizens_ack_pdf ____________
+
+client = <FlaskClient <Flask 'app'>>
+db = <connection object at 0x7f5241f70400; dsn: 'user=test password=xxx dbname=sewasetu_bb host=127.0.0.1 port=55432', closed: 0>
+
+    def test_anonymous_cannot_download_another_citizens_ack_pdf(client, db):
+        app_id = _seed(db, "9000000002", name="Bob Private")
+        r = client.get("/ack/%d.pdf" % app_id)  # no login at all
+        # Fixed: redirected to login (not a PDF). Inherited: serves the PDF (leak).
+>       assert not (r.status_code == 200 and r.get_data().startswith(b"%PDF")), \
+            "anonymous user downloaded another citizen's acknowledgment PDF"
+E       AssertionError: anonymous user downloaded another citizen's acknowledgment PDF
+E       assert not (200 == 200 and True)
+E        +  where 200 = <WrapperTestResponse 6256 bytes [200 OK]>.status_code
+E        +  and   True = <built-in method startswith of bytes object at 0x41c1dc90>(b'%PDF')
+E        +    where <built-in method startswith of bytes object at 0x41c1dc90> = b'%PDF-1.3\n%\xe9\xeb\xf1\xbf\n1 0 obj\n<<\n/Count 1\n/Kids [3 0 R]\n/MediaBox [0 0 595.28 841.89]\n/Type /Pages\n>>\n...n/Info 9 0 R\n/ID [<0AE550E6CCE06C4BB2F4AF6B15161A2E><0AE550E6CCE06C4BB2F4AF6B15161A2E>]\n>>\nstartxref\n5903\n%%EOF\n'.startswith
+E        +      where b'%PDF-1.3\n%\xe9\xeb\xf1\xbf\n1 0 obj\n<<\n/Count 1\n/Kids [3 0 R]\n/MediaBox [0 0 595.28 841.89]\n/Type /Pages\n>>\n...n/Info 9 0 R\n/ID [<0AE550E6CCE06C4BB2F4AF6B15161A2E><0AE550E6CCE06C4BB2F4AF6B15161A2E>]\n>>\nstartxref\n5903\n%%EOF\n' = get_data()
+E        +        where get_data = <WrapperTestResponse 6256 bytes [200 OK]>.get_data
+
+tests/blackbox/test_regressions.py:66: AssertionError
+______________ test_deemed_approval_job_approves_overdue_pending _______________
+
+db = <connection object at 0x7f5241f70540; dsn: 'user=test password=xxx dbname=sewasetu_bb host=127.0.0.1 port=55432', closed: 0>
+
+    def test_deemed_approval_job_approves_overdue_pending(db):
+        app_id = _seed(db, "9000000011", status="PENDING", dob="1950-01-01",
+                       submitted=dt.datetime.now() - dt.timedelta(days=40))
+        env = dict(os.environ)
+        env["DATABASE_URL"] = DSN
+        env["SMS_GATEWAY_URL"] = "http://127.0.0.1:1"  # fails fast; errors are swallowed
+        subprocess.run([sys.executable, os.path.join(APP_DIR, "scripts", "deemed_approval.py")],
+                       env=env, capture_output=True)
+        # Fixed: the job runs and the overdue application is deemed approved.
+        # Inherited: the job crashes (missing settings.ini), so it stays PENDING.
+>       assert _status(db, app_id) == "DEEMED_APPROVED", \
+            "overdue PENDING application was not deemed-approved by the nightly job"
+E       AssertionError: overdue PENDING application was not deemed-approved by the nightly job
+E       assert 'PENDING' == 'DEEMED_APPROVED'
+E         
+E         - DEEMED_APPROVED
+E         + PENDING
+
+tests/blackbox/test_regressions.py:82: AssertionError
+____________________ test_logged_in_citizen_cannot_approve _____________________
+
+client = <FlaskClient <Flask 'app'>>
+db = <connection object at 0x7f5241f71300; dsn: 'user=test password=xxx dbname=sewasetu_bb host=127.0.0.1 port=55432', closed: 0>
+
+    def test_logged_in_citizen_cannot_approve(client, db):
+        app_id = _seed(db, "9000000003", status="PENDING")
+        _citizen_login(client, db, "9000000003", "01011950")  # a citizen, not an admin
+        client.post("/admin/approve/%d" % app_id, follow_redirects=True)
+        # Fixed: admin-only, so it stays PENDING. Inherited: any logged-in citizen approves.
+>       assert _status(db, app_id) != "APPROVED", \
+            "a logged-in citizen (non-admin) was able to approve an application"
+E       AssertionError: a logged-in citizen (non-admin) was able to approve an application
+E       assert 'APPROVED' != 'APPROVED'
+E        +  where 'APPROVED' = _status(<connection object at 0x7f5241f71300; dsn: 'user=test password=xxx dbname=sewasetu_bb host=127.0.0.1 port=55432', closed: 0>, 1)
+
+tests/blackbox/test_regressions.py:93: AssertionError
+___________________ test_status_reset_is_not_sql_injectable ____________________
+
+client = <FlaskClient <Flask 'app'>>
+
+    def test_status_reset_is_not_sql_injectable(client):
+        # A lone single quote breaks string-built SQL (inherited: unterminated
+        # literal -> error/500). Parameterised code treats it as a literal value.
+        try:
+>           r = client.post("/status/reset", data={"mobile": "'"}, follow_redirects=True)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/blackbox/test_regressions.py:103: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/local/lib/python3.13/dist-packages/werkzeug/test.py:1171: in post
+    return self.open(*args, **kw)
+           ^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.13/dist-packages/flask/testing.py:235: in open
+    response = super().open(
+/usr/local/lib/python3.13/dist-packages/werkzeug/test.py:1120: in open
+    response_parts = self.run_wsgi_app(request.environ, buffered=buffered)
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.13/dist-packages/werkzeug/test.py:992: in run_wsgi_app
+    rv = run_wsgi_app(self.application, environ, buffered=buffered)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.13/dist-packages/werkzeug/test.py:1268: in run_wsgi_app
+    app_rv = app(environ, start_response)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.13/dist-packages/flask/app.py:1498: in __call__
+    return self.wsgi_app(environ, start_response)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.13/dist-packages/flask/app.py:1476: in wsgi_app
+    response = self.handle_exception(e)
+               ^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.13/dist-packages/flask/app.py:1473: in wsgi_app
+    response = self.full_dispatch_request()
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.13/dist-packages/flask/app.py:882: in full_dispatch_request
+    rv = self.handle_user_exception(e)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.13/dist-packages/flask/app.py:880: in full_dispatch_request
+    rv = self.dispatch_request()
+         ^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.13/dist-packages/flask/app.py:865: in dispatch_request
+    return self.ensure_sync(self.view_functions[rule.endpoint])(**view_args)  # type: ignore[no-any-return]
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+    @app.route("/status/reset", methods=["GET", "POST"])
+    def reset_password():
+        if request.method == "POST":
+            mobile = request.form.get("mobile", "")
+            conn = get_db()
+            cur = conn.cursor()
+            # fetch account for reset
+>           cur.execute("SELECT mobile FROM portal_users WHERE mobile = '%s'" % mobile)
+E           psycopg2.errors.SyntaxError: unterminated quoted string at or near "'''"
+E           LINE 1: SELECT mobile FROM portal_users WHERE mobile = '''
+E                                                                  ^
+
+/tmp/claude-0/inherited/app/app.py:446: SyntaxError
+
+During handling of the above exception, another exception occurred:
+
+client = <FlaskClient <Flask 'app'>>
+
+    def test_status_reset_is_not_sql_injectable(client):
+        # A lone single quote breaks string-built SQL (inherited: unterminated
+        # literal -> error/500). Parameterised code treats it as a literal value.
+        try:
+            r = client.post("/status/reset", data={"mobile": "'"}, follow_redirects=True)
+        except Exception as e:  # noqa: BLE001  (a raised DB error == injectable)
+>           pytest.fail("a SQL metacharacter crashed /status/reset: %s: %s"
+                        % (type(e).__name__, e))
+E           Failed: a SQL metacharacter crashed /status/reset: SyntaxError: unterminated quoted string at or near "'''"
+E           LINE 1: SELECT mobile FROM portal_users WHERE mobile = '''
+E                                                                  ^
+
+tests/blackbox/test_regressions.py:105: Failed
+____________________ test_login_failure_message_is_specific ____________________
+
+client = <FlaskClient <Flask 'app'>>
+
+    def test_login_failure_message_is_specific(client):
+        r = client.post("/status", data={"mobile": "9999999999", "password": "nope"},
+                        follow_redirects=True)
+>       assert b"Something went wrong" not in r.get_data(), \
+            "login failure shows the generic 'Something went wrong' message"
+E       AssertionError: login failure shows the generic 'Something went wrong' message
+E       assert b'Something went wrong' not in b'<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Sewa Setu - Old Age Pension Portal</title>...\n  Site designed &amp; developed by Netlink Infosolutions Pvt Ltd. Best viewed in 1024x768.\n</div>\n</body>\n</html>'
+E        +  where b'<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Sewa Setu - Old Age Pension Portal</title>...\n  Site designed &amp; developed by Netlink Infosolutions Pvt Ltd. Best viewed in 1024x768.\n</div>\n</body>\n</html>' = get_data()
+E        +    where get_data = <WrapperTestResponse 2346 bytes [200 OK]>.get_data
+
+tests/blackbox/test_regressions.py:115: AssertionError
+_____________________ test_assamese_name_is_stored_intact ______________________
+
+client = <FlaskClient <Flask 'app'>>
+db = <connection object at 0x7f5241f71300; dsn: 'user=test password=xxx dbname=sewasetu_bb host=127.0.0.1 port=55432', closed: 0>
+
+    def test_assamese_name_is_stored_intact(client, db):
+        name = "প্ৰণৱ কুমাৰ শৰ্মা"  # Assamese, multi-byte
+        row = submit_application(client, db, "9000000021", name, "05/03/1960")
+        assert row is not None, "application was not created"
+        # Fixed: stored exactly. Inherited: byte-truncated to 20 bytes -> corrupted.
+>       assert row["applicant_name"] == name, \
+            "Assamese name was corrupted/truncated on submission (got %r)" % row["applicant_name"]
+E       AssertionError: Assamese name was corrupted/truncated on submission (got 'প্ৰণৱ ক')
+E       assert 'প্ৰণৱ ক' == 'প্ৰণৱ কুমাৰ শৰ্মা'
+E         
+E         - প্ৰণৱ কুমাৰ শৰ্মা
+E         + প্ৰণৱ ক
+
+tests/blackbox/test_regressions.py:126: AssertionError
+------------------------------ Captured log call -------------------------------
+INFO     app:app.py:325 generating acknowledgment pdf application=1
+_________________________ test_dob_is_parsed_day_first _________________________
+
+client = <FlaskClient <Flask 'app'>>
+db = <connection object at 0x7f5241f734c0; dsn: 'user=test password=xxx dbname=sewasetu_bb host=127.0.0.1 port=55432', closed: 0>
+
+    def test_dob_is_parsed_day_first(client, db):
+        # 05/03/1960 is 5 March 1960 (DD/MM). Month-first parsing stores 3 May.
+        row = submit_application(client, db, "9000000022", "Day First", "05/03/1960")
+        assert row is not None, "application was not created"
+>       assert row["dob"] == dt.date(1960, 3, 5), \
+            "DOB 05/03/1960 was not stored as 5 March (got %s)" % row["dob"]
+E       AssertionError: DOB 05/03/1960 was not stored as 5 March (got 1960-05-03)
+E       assert datetime.date(1960, 5, 3) == datetime.date(1960, 3, 5)
+E        +  where datetime.date(1960, 3, 5) = <class 'datetime.date'>(1960, 3, 5)
+E        +    where <class 'datetime.date'> = dt.date
+
+tests/blackbox/test_regressions.py:136: AssertionError
+------------------------------ Captured log call -------------------------------
+INFO     app:app.py:325 generating acknowledgment pdf application=1
+=========================== short test summary info ============================
+FAILED tests/blackbox/test_regressions.py::test_anonymous_cannot_download_another_citizens_ack_pdf
+FAILED tests/blackbox/test_regressions.py::test_deemed_approval_job_approves_overdue_pending
+FAILED tests/blackbox/test_regressions.py::test_logged_in_citizen_cannot_approve
+FAILED tests/blackbox/test_regressions.py::test_status_reset_is_not_sql_injectable
+FAILED tests/blackbox/test_regressions.py::test_login_failure_message_is_specific
+FAILED tests/blackbox/test_regressions.py::test_assamese_name_is_stored_intact
+FAILED tests/blackbox/test_regressions.py::test_dob_is_parsed_day_first - Ass...
+============================== 7 failed in 1.45s ===============================
