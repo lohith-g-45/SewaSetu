@@ -451,48 +451,124 @@ async def run_agent_scenarios():
     return results
 
 
-async def live_endpoint_checks(url):
-    """Non-destructive probe of the real public deployment: both MCP endpoints
-    must complete an initialize (a 421 is a FAIL), and unauthenticated tool
-    calls must be refused. Touches no data, so it is safe against production."""
-    out = []
+def _describe(exc):
+    """Flatten any exception (including a BaseExceptionGroup from the client's
+    task group) into one readable line."""
+    parts = []
+    stack = [exc]
+    while stack:
+        e = stack.pop()
+        subs = getattr(e, "exceptions", None)
+        if subs:
+            stack.extend(subs)
+        else:
+            parts.append("%s: %s" % (type(e).__name__, str(e)[:120]))
+    seen, uniq = set(), []
+    for p in parts:
+        if p not in seen:
+            seen.add(p); uniq.append(p)
+    return "; ".join(uniq) or repr(exc)
 
-    async def probe(label, endpoint, tool, args):
-        full = url + endpoint
-        t0 = time.time()
-        try:
-            async with Agent(full) as a:   # no Authorization header
-                out.append({"name": "%s endpoint: MCP initialize over %s" % (label, full),
-                            "passed": True, "why": "initialize succeeded (Host accepted, no 421)",
-                            "latency_ms": round((time.time() - t0) * 1000, 1)})
-                r = await a.call(tool, args)
-                txt = (r.get("error") or "")
-                looks_auth = any(k in txt.lower()
-                                 for k in ("authorization", "token", "auth", "unauthor"))
-                out.append({
-                    "name": "%s endpoint: %s without credentials is refused" % (label, tool),
-                    "passed": bool(r["is_error"] and looks_auth),
-                    "why": ("rejected: %r" % txt[:80]) if r["is_error"]
-                           else "SERVED without credentials (leak!)",
-                    "latency_ms": r["latency_ms"]})
-        except Exception as e:  # noqa: BLE001
-            msg = str(e)
+
+async def _live_probe(url, label, endpoint, tool, args):
+    """One fully isolated, non-destructive probe of a public MCP endpoint.
+
+    Opens and closes the MCP client inside a single coroutine (so anyio's
+    cancel scope is entered and exited in the same task), disables session
+    termination (``terminate_on_close=False`` — the DELETE 404s behind >1
+    worker and is unnecessary here), and catches EVERYTHING — including a
+    BaseExceptionGroup or CancelledError from client teardown — recording a
+    pass/fail result rather than letting it abort the run. An initialize that
+    completes and an auth refusal are both recorded as PASS.
+    """
+    full = url + endpoint
+    init_name = "%s endpoint: MCP initialize over %s" % (label, full)
+    auth_name = "%s endpoint: %s without credentials is refused" % (label, tool)
+    results, t0 = [], time.time()
+    try:
+        async with httpx2.AsyncClient() as hc:  # deliberately NO Authorization
+            async with streamable_http_client(full, http_client=hc,
+                                              terminate_on_close=False) as (r, w, *_):
+                async with ClientSession(r, w) as s:
+                    await s.initialize()
+                    results.append({"name": init_name, "passed": True,
+                                    "why": "initialize succeeded (Host accepted, no 421)",
+                                    "latency_ms": round((time.time() - t0) * 1000, 1)})
+                    t1 = time.time()
+                    res = await s.call_tool(tool, args)
+                    txt = res.content[0].text if res.content else ""
+                    looks_auth = any(k in txt.lower()
+                                     for k in ("authorization", "token", "auth", "unauthor"))
+                    results.append({
+                        "name": auth_name,
+                        "passed": bool(res.is_error and looks_auth),
+                        "why": ("rejected: %r" % txt[:80]) if res.is_error
+                               else "SERVED without credentials (leak!)",
+                        "latency_ms": round((time.time() - t1) * 1000, 1)})
+    except (KeyboardInterrupt, SystemExit):
+        raise
+    except BaseException as e:  # noqa: BLE001  (incl. BaseExceptionGroup, CancelledError)
+        msg = _describe(e)
+        # If initialize + auth were already recorded, the error is teardown
+        # noise (e.g. session-termination) — keep the real results, drop it.
+        if not any(x["name"] == init_name for x in results):
             why = ("421 Invalid Host — allowed_hosts misconfigured for this URL"
                    if ("421" in msg or "Invalid Host" in msg)
-                   else "transport error: %s: %s" % (type(e).__name__, msg[:100]))
-            out.append({"name": "%s endpoint: MCP initialize over %s" % (label, full),
-                        "passed": False, "why": why,
-                        "latency_ms": round((time.time() - t0) * 1000, 1)})
+                   else "transport error: %s" % msg)
+            results.append({"name": init_name, "passed": False, "why": why,
+                            "latency_ms": round((time.time() - t0) * 1000, 1)})
+    return results
 
-    await probe("citizen", "/mcp/citizen/", "list_my_applications", {})
-    await probe("admin", "/mcp/admin/", "list_pending", {"limit": 1})
+
+async def live_endpoint_checks(url):
+    """Non-destructive probe of the real public deployment: both MCP endpoints
+    must complete an initialize (a 421 is a FAIL) and refuse unauthenticated
+    tool calls. Each probe is isolated so one failure never aborts the others
+    (or the run). Touches no data, so it is safe against production."""
+    out = []
+    for label, endpoint, tool, args in [
+            ("citizen", "/mcp/citizen/", "list_my_applications", {}),
+            ("admin", "/mcp/admin/", "list_pending", {"limit": 1})]:
+        try:
+            out += await _live_probe(url, label, endpoint, tool, args)
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except BaseException as e:  # noqa: BLE001  (defence in depth)
+            out.append({"name": "%s endpoint probe" % label, "passed": False,
+                        "why": "probe crashed: %s" % _describe(e), "latency_ms": 0})
     return out
 
 
+def _safe(section, fn):
+    """Run a section; never let it abort the run or the results write. Returns
+    (items, note). On failure the note is surfaced in results.json."""
+    try:
+        return fn(), None
+    except (KeyboardInterrupt, SystemExit):
+        raise
+    except BaseException as e:  # noqa: BLE001
+        return [], "%s failed: %s" % (section, _describe(e))
+
+
+def _write(out):
+    RESULTS_OUT.parent.mkdir(parents=True, exist_ok=True)
+    RESULTS_OUT.write_text(json.dumps(out, indent=2, ensure_ascii=False))
+
+
 def main():
-    agent_results = asyncio.run(run_agent_scenarios())
-    units = unit_checks()
-    live = asyncio.run(live_endpoint_checks(LIVE_PROBE_URL)) if LIVE_PROBE_URL else []
+    # Each section is isolated and results.json is ALWAYS written (even partial),
+    # so a failure in one section never leaves the /evals dashboard stale.
+    notes = []
+    agent_results, n = _safe("agent scenarios", lambda: asyncio.run(run_agent_scenarios()))
+    if n:
+        notes.append(n)
+    units, n = _safe("unit checks", unit_checks)
+    if n:
+        notes.append(n)
+    live, n = (_safe("live probe", lambda: asyncio.run(live_endpoint_checks(LIVE_PROBE_URL)))
+               if LIVE_PROBE_URL else ([], None))
+    if n:
+        notes.append(n)
     all_pass = (sum(1 for r in agent_results if r["passed"])
                 + sum(1 for u in units if u["passed"])
                 + sum(1 for c in live if c["passed"]))
@@ -505,17 +581,19 @@ def main():
         "agent_mode": "scripted (no LLM key)" if not os.environ.get("EVAL_AGENT_API_KEY")
                       else "llm",
         "total": all_total, "passed": all_pass, "failed": all_total - all_pass,
+        "notes": notes,
         "live_endpoint": live,
         "agent_scenarios": agent_results,
         "unit_checks": units,
     }
-    RESULTS_OUT.parent.mkdir(parents=True, exist_ok=True)
-    RESULTS_OUT.write_text(json.dumps(out, indent=2, ensure_ascii=False))
+    _write(out)
     print(json.dumps({k: out[k] for k in ("generated_at", "git_sha", "base_url",
                                           "agent_target", "total", "passed", "failed")},
                      indent=2, ensure_ascii=False))
+    if notes:
+        print("notes: " + " | ".join(notes))
     print("results: %s" % RESULTS_OUT)
-    return 0 if out["failed"] == 0 else 1
+    return 0 if out["failed"] == 0 and not notes else 1
 
 
 if __name__ == "__main__":
