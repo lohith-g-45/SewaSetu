@@ -9,7 +9,7 @@
 
 1. `request_otp({"mobile": "9000100002"})`
    - ✓ result: {"sent": true, "mobile": "9000100002"}
-   - latency: 41.5 ms
-2. `submit_application({"mobile": "9000100002", "otp": "441671", "applicant_name": "Jon", "dob": "March 5 1960", "village": "V", "block": "B", "bank_account": "123"})`
+   - latency: 28.4 ms
+2. `submit_application({"mobile": "9000100002", "otp": "701721", "applicant_name": "Jon", "dob": "March 5 1960", "village": "V", "block": "B", "bank_account": "123"})`
    - ✗ error: Error executing tool submit_application: Please enter your date of birth as DD/MM/YYYY (day first), for example 05/03/1960 for 5 March 1960.
-   - latency: 26.0 ms
+   - latency: 23.3 ms

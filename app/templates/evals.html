@@ -25,6 +25,13 @@ live MCP servers. This page is read-only and shows the most recent run.</p>
         {% if data.failed %}&middot; {{ data.failed }} failed{% endif %}</td></tr>
   </table>
 
+  {% if data.notes %}
+  <div class="flash" style="border-left:4px solid #b00020">
+    <b>Run notes:</b>
+    <ul style="margin:4px 0">{% for n in data.notes %}<li>{{ n }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+
   {% if data.live_endpoint %}
   <h3 style="margin-top:22px">Live endpoint (public deployment)</h3>
   <p style="max-width:760px">Non-destructive probe of the real public URL above:

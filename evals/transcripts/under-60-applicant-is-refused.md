@@ -9,7 +9,7 @@
 
 1. `request_otp({"mobile": "9000100003"})`
    - ✓ result: {"sent": true, "mobile": "9000100003"}
-   - latency: 43.9 ms
-2. `submit_application({"mobile": "9000100003", "otp": "256448", "applicant_name": "Young", "dob": "05/03/1990", "village": "V", "block": "B", "bank_account": "123"})`
+   - latency: 39.3 ms
+2. `submit_application({"mobile": "9000100003", "otp": "198353", "applicant_name": "Young", "dob": "05/03/1990", "village": "V", "block": "B", "bank_account": "123"})`
    - ✗ error: Error executing tool submit_application: To be eligible, the applicant must be at least 60 years old on the date of application.
    - latency: 22.8 ms
