@@ -71,13 +71,20 @@ Two Model Context Protocol servers, served over streamable HTTP alongside the
 portal (one ASGI process, `app/asgi.py`), both calling the same service layer as
 the web routes:
 
-- **Citizen** — `/mcp/citizen/` — look up *your own* applications. Authenticate
-  with a signed bearer token from `/account/mcp-token` (issued after login).
+- **Citizen** — `/mcp/citizen/` — apply and look up *your own* applications.
+  Authenticate with a signed bearer token from `/account/mcp-token` (after login).
 - **Admin** — `/mcp/admin/` — list pending, approve/reject, run deemed approval.
   Requires the `ADMIN_MCP_TOKEN` bearer token.
 
+The **trailing slash is required** (`/mcp/citizen` → 404, no redirect). DNS-
+rebinding protection is on, so the app must know its own host: set
+`SITE_ADDRESS` (done for you in `docker-compose.yml`), or every external request
+gets `421 Invalid Host header`. Client config (MCP Inspector, Claude Desktop)
+and token instructions are in `docs/MCP_CLIENTS.md`.
+
 Authorization is enforced and tested: a citizen can never read another citizen's
-data or invoke an admin tool (`tests/test_mcp_authz.py`).
+data or invoke an admin tool (`tests/test_mcp_authz.py`), and the deployment's
+own Host is accepted while a forged one is rejected (`tests/test_mcp_host_header.py`).
 
 ## Data repairs
 
@@ -111,6 +118,7 @@ whole stack measures ≈545 MB resident with the 100k seed — see `DEPLOY.md`.
 | `DATA_REPAIRS.md` | The two data repairs with real before/after counts |
 | `LOAD_TEST.md` | Month-end load test, before/after numbers |
 | `DEPLOY.md` | Low-RAM (≈1 GB) VM deploy: swap, build, first-boot ordering, measured memory budget |
+| `docs/MCP_CLIENTS.md` | Exact public MCP URLs, tokens, and client config (MCP Inspector, Claude Desktop) |
 | `DECISIONS.md` | Judgement calls made autonomously |
 | `AI_USAGE.md` | How AI was used, including real mistakes caught |
 | `LOOM_SCRIPT.md` | Walkthrough script for the demo video |

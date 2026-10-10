@@ -86,6 +86,24 @@ MCP boundary (`mcp_server._guard`), leaving genuine bugs masked on purpose. This
 was only visible because the evals talk to the running server, not in-process
 stubs — the earlier in-process checks would have passed regardless.
 
+### 8. The evals and smoke test missed a production-only failure — human caught it live
+After deploy, **both MCP endpoints returned HTTP 421 "Invalid Host header" for
+every external request**, so no agent could connect. Cause: the MCP SDK's
+`streamable_http_app` defaults to `host=127.0.0.1`, which auto-enables
+DNS-rebinding protection allowing *localhost only*; behind Caddy the `Host` is
+the real domain, so it was rejected before auth. The AI-built evals passed
+because they ran on localhost (allowed), and `smoke_test.sh` actively hid it —
+it treated *any* non-200, including 421, as "rejects unauthenticated". A human
+checking the live deployment found the 421.
+
+This was an AI blind spot: the tests asserted behaviour only in the environment
+the AI could run them in. Fixed test-first (`tests/test_mcp_host_header.py`
+reproduces the 421 with the deployment's own Host), then: explicit
+`TransportSecuritySettings` built from `SITE_ADDRESS` (protection stays ON, a
+forged Host is still 421'd); `smoke_test.sh` now does a real MCP `initialize`
+and treats 421 as a hard FAIL; and the evals are documented to run against the
+live public URL, which is the only run that would have caught it.
+
 ## Verification discipline
 
 - Data-repair counts were measured, not estimated, and re-checked for

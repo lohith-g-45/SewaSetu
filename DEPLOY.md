@@ -92,3 +92,35 @@ open https://$SITE_ADDRESS/evals               # agent-scenario + unit-check das
 
 Caddy obtains HTTPS automatically for `<ip>.sslip.io` with no DNS setup. The
 nightly deemed-approval runs at 02:00 IST via the scheduler container's cron.
+
+## MCP clients
+
+Both MCP servers are reachable at (trailing slash required, no redirect):
+
+- `https://$SITE_ADDRESS/mcp/citizen/`
+- `https://$SITE_ADDRESS/mcp/admin/`
+
+DNS-rebinding protection stays on; the app allows its own host via `SITE_ADDRESS`
+(passed through `docker-compose.yml`). If you ever see **421 "Invalid Host
+header"**, `SITE_ADDRESS` is missing or wrong in the app container's env — fix
+`.env` and `docker compose up -d app`. Client config JSON (MCP Inspector,
+Claude Desktop) and how to get tokens are in `docs/MCP_CLIENTS.md`.
+
+## Running the evals against the live deployment
+
+The `/evals` dashboard must show a run made against the **live** deployment over
+its public URL, not a localhost run — that is the only run that would have
+caught the 421. On the VM (where you have both the public URL and the DB):
+
+```bash
+EVAL_BASE_URL="https://$SITE_ADDRESS" \
+EVAL_BLACKBOX_DSN="$(grep -E '^DATABASE_URL=' .env | cut -d= -f2- || echo 'host=127.0.0.1 ...')" \
+SECRET_KEY="$SECRET_KEY" ADMIN_MCP_TOKEN="$ADMIN_MCP_TOKEN" \
+python evals/run_evals.py
+```
+
+This drives the 10 agent scenarios over the public MCP transport (through
+Caddy), so a Host/allowed-hosts regression fails the evals. Commit the resulting
+`evals/results.json` + transcripts; its `base_url` records the live URL it ran
+against. (The copy committed from CI/dev records a localhost `base_url` — replace
+it with a live run after deploy.)
