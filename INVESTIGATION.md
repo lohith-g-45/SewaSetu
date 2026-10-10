@@ -226,7 +226,7 @@ The suite is **97 tests** and all pass on the current `main`.
 than two (red then green). The test still fully covers the fix; I'm noting the
 deviation from strict test-first rather than hiding it.
 
-Data-repair counts are in **docs/DATA_REPAIRS.md**; the load-test before/after is in
+Data-repair counts are in **DATA_REPAIRS.md**; the load-test before/after is in
 **docs/LOAD_TEST.md**; judgement calls are in **docs/DECISIONS.md**.
 
 ## What I chose NOT to do (and why)

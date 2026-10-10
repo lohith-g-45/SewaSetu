@@ -92,7 +92,7 @@ own Host is accepted while a forged one is rejected (`tests/test_mcp_host_header
 ## Data repairs
 
 Idempotent, audited, dry-run-first migrations in `app/scripts/repair_data.py`.
-Real before/after counts in `docs/DATA_REPAIRS.md`. Nothing is wiped or re-seeded.
+Real before/after counts in `DATA_REPAIRS.md`. Nothing is wiped or re-seeded.
 
 ## Deployment
 
@@ -117,8 +117,8 @@ whole stack measures ≈545 MB resident with the 100k seed — see `docs/DEPLOY.
 | File | What it is |
 |---|---|
 | `INVESTIGATION.md` | Step-1 investigation + the full test→fix table and "what I chose not to do" |
-| `docs/SECURITY.md` | Threat model and every security fix |
-| `docs/DATA_REPAIRS.md` | The two data repairs with real before/after counts |
+| `SECURITY.md` | Threat model and every security fix |
+| `DATA_REPAIRS.md` | The two data repairs with real before/after counts |
 | `docs/LOAD_TEST.md` | Month-end load test, before/after numbers |
 | `docs/DEPLOY.md` | Low-RAM (≈1 GB) VM deploy: swap, build, first-boot ordering, measured memory budget |
 | `docs/MCP_CLIENTS.md` | Exact public MCP URLs, tokens, and client config (MCP Inspector, Claude Desktop) |
