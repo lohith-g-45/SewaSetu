@@ -24,7 +24,7 @@ git show e293af1 --stat     # the fix
 "The test was committed first and fails against the inherited code; the fix
 comes in a separate commit and makes it pass." Then:
 ```
-python -m pytest -q         # 99 passing
+python -m pytest -q         # 104 passing
 ```
 
 ## 2. The top-5 fixes (1:40–3:00)
@@ -62,10 +62,14 @@ logged in, then call the citizen MCP with that token and show the admin server
 rejecting it.
 
 ## 5. Evals dashboard (5:00–5:40)
-Browser → `/evals`. "A public, read-only evaluation dashboard — 9 real checks
-run against the live service and MCP layers, with the git SHA, run time, and an
-expandable trace (input / expected / actual) per case. This is how anyone
-verifies the system still behaves, not just that tests exist."
+Browser → `/evals`. "A public, read-only evaluation dashboard — two layers. Ten
+agent scenarios drive the running system over the real MCP protocol — applying
+with an Assamese name, a wrong DOB, an under-60, a duplicate, a bad OTP, an IDOR
+attempt, prompt-injection in a field, a citizen token hitting admin tools, an
+admin approving — each scored pass/fail with the actual tool-call trace and a
+saved transcript. Below that, the nine service-layer unit checks. All with the
+git SHA and run time. This is how anyone verifies the system still behaves, not
+just that tests exist."
 
 ## 6. Load test (5:40–6:40)
 Open `LOAD_TEST.md`. "I reproduced the month-end outage with Locust against the

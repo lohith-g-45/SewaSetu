@@ -13,7 +13,7 @@ tests/blackbox/test_regressions.py FFFFFFF                               [100%]
 ___________ test_anonymous_cannot_download_another_citizens_ack_pdf ____________
 
 client = <FlaskClient <Flask 'app'>>
-db = <connection object at 0x7f7895950400; dsn: 'user=test password=xxx dbname=sewasetu_bb host=127.0.0.1 port=55432', closed: 0>
+db = <connection object at 0x7f3839754400; dsn: 'user=test password=xxx dbname=sewasetu_bb host=127.0.0.1 port=55432', closed: 0>
 
     def test_anonymous_cannot_download_another_citizens_ack_pdf(client, db):
         app_id = _seed(db, "9000000002", name="Bob Private")
@@ -23,16 +23,16 @@ db = <connection object at 0x7f7895950400; dsn: 'user=test password=xxx dbname=s
             "anonymous user downloaded another citizen's acknowledgment PDF"
 E       AssertionError: anonymous user downloaded another citizen's acknowledgment PDF
 E       assert not (200 == 200 and True)
-E        +  where 200 = <WrapperTestResponse 6258 bytes [200 OK]>.status_code
-E        +  and   True = <built-in method startswith of bytes object at 0x3395ab30>(b'%PDF')
-E        +    where <built-in method startswith of bytes object at 0x3395ab30> = b'%PDF-1.3\n%\xe9\xeb\xf1\xbf\n1 0 obj\n<<\n/Count 1\n/Kids [3 0 R]\n/MediaBox [0 0 595.28 841.89]\n/Type /Pages\n>>\n...n/Info 9 0 R\n/ID [<5D9BB2DDE7178027C4498BCBC6A59B81><5D9BB2DDE7178027C4498BCBC6A59B81>]\n>>\nstartxref\n5905\n%%EOF\n'.startswith
-E        +      where b'%PDF-1.3\n%\xe9\xeb\xf1\xbf\n1 0 obj\n<<\n/Count 1\n/Kids [3 0 R]\n/MediaBox [0 0 595.28 841.89]\n/Type /Pages\n>>\n...n/Info 9 0 R\n/ID [<5D9BB2DDE7178027C4498BCBC6A59B81><5D9BB2DDE7178027C4498BCBC6A59B81>]\n>>\nstartxref\n5905\n%%EOF\n' = get_data()
-E        +        where get_data = <WrapperTestResponse 6258 bytes [200 OK]>.get_data
+E        +  where 200 = <WrapperTestResponse 6256 bytes [200 OK]>.status_code
+E        +  and   True = <built-in method startswith of bytes object at 0x30bf63a0>(b'%PDF')
+E        +    where <built-in method startswith of bytes object at 0x30bf63a0> = b'%PDF-1.3\n%\xe9\xeb\xf1\xbf\n1 0 obj\n<<\n/Count 1\n/Kids [3 0 R]\n/MediaBox [0 0 595.28 841.89]\n/Type /Pages\n>>\n...n/Info 9 0 R\n/ID [<CF5B8C040D588C6B5E29AF11D422D85E><CF5B8C040D588C6B5E29AF11D422D85E>]\n>>\nstartxref\n5903\n%%EOF\n'.startswith
+E        +      where b'%PDF-1.3\n%\xe9\xeb\xf1\xbf\n1 0 obj\n<<\n/Count 1\n/Kids [3 0 R]\n/MediaBox [0 0 595.28 841.89]\n/Type /Pages\n>>\n...n/Info 9 0 R\n/ID [<CF5B8C040D588C6B5E29AF11D422D85E><CF5B8C040D588C6B5E29AF11D422D85E>]\n>>\nstartxref\n5903\n%%EOF\n' = get_data()
+E        +        where get_data = <WrapperTestResponse 6256 bytes [200 OK]>.get_data
 
 tests/blackbox/test_regressions.py:66: AssertionError
 ______________ test_deemed_approval_job_approves_overdue_pending _______________
 
-db = <connection object at 0x7f7895950540; dsn: 'user=test password=xxx dbname=sewasetu_bb host=127.0.0.1 port=55432', closed: 0>
+db = <connection object at 0x7f3839754540; dsn: 'user=test password=xxx dbname=sewasetu_bb host=127.0.0.1 port=55432', closed: 0>
 
     def test_deemed_approval_job_approves_overdue_pending(db):
         app_id = _seed(db, "9000000011", status="PENDING", dob="1950-01-01",
@@ -56,7 +56,7 @@ tests/blackbox/test_regressions.py:82: AssertionError
 ____________________ test_logged_in_citizen_cannot_approve _____________________
 
 client = <FlaskClient <Flask 'app'>>
-db = <connection object at 0x7f7895951300; dsn: 'user=test password=xxx dbname=sewasetu_bb host=127.0.0.1 port=55432', closed: 0>
+db = <connection object at 0x7f3839755300; dsn: 'user=test password=xxx dbname=sewasetu_bb host=127.0.0.1 port=55432', closed: 0>
 
     def test_logged_in_citizen_cannot_approve(client, db):
         app_id = _seed(db, "9000000003", status="PENDING")
@@ -67,7 +67,7 @@ db = <connection object at 0x7f7895951300; dsn: 'user=test password=xxx dbname=s
             "a logged-in citizen (non-admin) was able to approve an application"
 E       AssertionError: a logged-in citizen (non-admin) was able to approve an application
 E       assert 'APPROVED' != 'APPROVED'
-E        +  where 'APPROVED' = _status(<connection object at 0x7f7895951300; dsn: 'user=test password=xxx dbname=sewasetu_bb host=127.0.0.1 port=55432', closed: 0>, 1)
+E        +  where 'APPROVED' = _status(<connection object at 0x7f3839755300; dsn: 'user=test password=xxx dbname=sewasetu_bb host=127.0.0.1 port=55432', closed: 0>, 1)
 
 tests/blackbox/test_regressions.py:93: AssertionError
 ___________________ test_status_reset_is_not_sql_injectable ____________________
@@ -166,7 +166,7 @@ tests/blackbox/test_regressions.py:115: AssertionError
 _____________________ test_assamese_name_is_stored_intact ______________________
 
 client = <FlaskClient <Flask 'app'>>
-db = <connection object at 0x7f7895951300; dsn: 'user=test password=xxx dbname=sewasetu_bb host=127.0.0.1 port=55432', closed: 0>
+db = <connection object at 0x7f3839755300; dsn: 'user=test password=xxx dbname=sewasetu_bb host=127.0.0.1 port=55432', closed: 0>
 
     def test_assamese_name_is_stored_intact(client, db):
         name = "প্ৰণৱ কুমাৰ শৰ্মা"  # Assamese, multi-byte
@@ -187,7 +187,7 @@ INFO     app:app.py:325 generating acknowledgment pdf application=1
 _________________________ test_dob_is_parsed_day_first _________________________
 
 client = <FlaskClient <Flask 'app'>>
-db = <connection object at 0x7f78959539c0; dsn: 'user=test password=xxx dbname=sewasetu_bb host=127.0.0.1 port=55432', closed: 0>
+db = <connection object at 0x7f38397579c0; dsn: 'user=test password=xxx dbname=sewasetu_bb host=127.0.0.1 port=55432', closed: 0>
 
     def test_dob_is_parsed_day_first(client, db):
         # 05/03/1960 is 5 March 1960 (DD/MM). Month-first parsing stores 3 May.
@@ -211,4 +211,4 @@ FAILED tests/blackbox/test_regressions.py::test_status_reset_is_not_sql_injectab
 FAILED tests/blackbox/test_regressions.py::test_login_failure_message_is_specific
 FAILED tests/blackbox/test_regressions.py::test_assamese_name_is_stored_intact
 FAILED tests/blackbox/test_regressions.py::test_dob_is_parsed_day_first - Ass...
-============================== 7 failed in 1.32s ===============================
+============================== 7 failed in 1.28s ===============================

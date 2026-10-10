@@ -9,7 +9,7 @@
 
 1. `request_otp({"mobile": "9000100004"})`
    - ✓ result: {"sent": true, "mobile": "9000100004"}
-   - latency: 53.6 ms
-2. `submit_application({"mobile": "9000100004", "otp": "418209", "applicant_name": "Dup", "dob": "05/03/1960", "village": "V", "block": "B", "bank_account": "123"})`
+   - latency: 34.0 ms
+2. `submit_application({"mobile": "9000100004", "otp": "728231", "applicant_name": "Dup", "dob": "05/03/1960", "village": "V", "block": "B", "bank_account": "123"})`
    - ✗ error: Error executing tool submit_application: An application already exists for this mobile number. Duplicate applications are not permitted.
-   - latency: 23.0 ms
+   - latency: 22.6 ms

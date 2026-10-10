@@ -74,12 +74,27 @@ connection in the inherited code). The load test was built with threaded workers
 to reproduce the real failure (`FATAL: sorry, too many clients already`) rather
 than a strawman.
 
+### 7. MCP tools masked their own error messages — caught by the agent evals
+When the evals were rebuilt to drive the system over the real MCP protocol, the
+"wrong DOB / under-60 / duplicate / bad OTP" scenarios all came back as a generic
+`Error executing tool submit_application` instead of the real reason. The MCP SDK
+only forwards a deliberate `ToolError` message to the caller; every other
+exception is masked. Our citizen tools were raising `OtpError`/`SubmissionError`,
+so an agent (or a citizen applying through one) got no actionable message. Fixed
+by translating those deliberate, user-facing exceptions into `ToolError` at the
+MCP boundary (`mcp_server._guard`), leaving genuine bugs masked on purpose. This
+was only visible because the evals talk to the running server, not in-process
+stubs — the earlier in-process checks would have passed regardless.
+
 ## Verification discipline
 
 - Data-repair counts were measured, not estimated, and re-checked for
   idempotency (a second run is a no-op).
 - The MCP authorization boundary was tested both at the logic layer and
   end-to-end over HTTP with a real MCP client.
+- The agent evals (`/evals`) drive the running system over the real MCP
+  protocol and save the actual tool-call traces and transcripts, so each
+  pass/fail is backed by a recorded run, not an assertion in a vacuum.
 - Load-test numbers come from a reproducible Locust run with DB connections
   sampled from `pg_stat_activity`.
 - Nothing here claims "done" without a test, a measurement, or a trace behind it.

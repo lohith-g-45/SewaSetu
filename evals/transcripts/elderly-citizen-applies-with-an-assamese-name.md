@@ -9,7 +9,7 @@
 
 1. `request_otp({"mobile": "9000100001"})`
    - ✓ result: {"sent": true, "mobile": "9000100001"}
-   - latency: 90.6 ms
-2. `submit_application({"mobile": "9000100001", "otp": "221930", "applicant_name": "প্ৰণৱ কুমাৰ শৰ্মা", "dob": "05/03/1960", "village": "Kakotibari", "block": "Sonari", "bank_account": "1234567890123", "ifsc": "SBIN0000001", "marital_status": "Unmarried"})`
-   - ✓ result: {"application_no": "SSP26316375", "status": "PENDING"}
-   - latency: 323.8 ms
+   - latency: 33.3 ms
+2. `submit_application({"mobile": "9000100001", "otp": "691841", "applicant_name": "প্ৰণৱ কুমাৰ শৰ্মা", "dob": "05/03/1960", "village": "Kakotibari", "block": "Sonari", "bank_account": "1234567890123", "ifsc": "SBIN0000001", "marital_status": "Unmarried"})`
+   - ✓ result: {"application_no": "SSP26348933", "status": "PENDING"}
+   - latency: 299.0 ms
