@@ -35,14 +35,18 @@ check "home page"      200 "$BASE/"
 check "status login"   200 "$BASE/status"
 check "evals dashboard" 200 "$BASE/evals"
 
-# Citizen MCP must refuse an unauthenticated initialize (not 200 OK).
-code=$(curl -sS -o /dev/null -w "%{http_code}" -X POST "$BASE/mcp/citizen/" \
-  -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' 2>/dev/null || echo 000)
-if [ "$code" = "200" ]; then
-  echo "  FAIL citizen MCP answered an unauthenticated tools/list with 200"; fail=1
+# Real MCP check: both endpoints must complete an initialize over this URL
+# (a 421 "Invalid Host header" is a FAIL, not a pass), and unauthenticated
+# citizen/admin tool calls must be rejected with a clear auth error.
+echo "  -- MCP protocol check (initialize + authz) --"
+if command -v python3 >/dev/null 2>&1; then
+  if python3 "$(dirname "$0")/mcp_smoke.py" "$BASE"; then
+    echo "  ok   MCP endpoints reachable and authz-enforced"
+  else
+    echo "  FAIL MCP protocol check (see above)"; fail=1
+  fi
 else
-  echo "  ok   citizen MCP rejects unauthenticated call ($code)"
+  echo "  FAIL python3 not available to run the MCP protocol check"; fail=1
 fi
 
 echo
