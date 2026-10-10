@@ -19,7 +19,7 @@ the mistakes are surfaced, not hidden.
 
 The AI did not have authority to make irreversible decisions: production data
 repairs were dry-run-first with counts reported, deployment was left for the
-human's VM, and every autonomous judgement call is logged in `DECISIONS.md`.
+human's VM, and every autonomous judgement call is logged in `docs/DECISIONS.md`.
 
 ## Where the AI was wrong (caught and corrected)
 
@@ -64,7 +64,7 @@ Rather than present that as success, the logs were read: psycopg2's
 heavy churn when threads over-subscribe the pool. The fix (a `put_db` that
 tolerates the bookkeeping error, plus a `get_db` that queues) was added
 test-first, and only then did the load test show **0 errors**. The numbers in
-`LOAD_TEST.md` are from that corrected run.
+`docs/LOAD_TEST.md` are from that corrected run.
 
 ### 6. Connection-exhaustion mechanism — initially mis-modelled
 The first mental model was "sync workers hold one connection each, so you'd need

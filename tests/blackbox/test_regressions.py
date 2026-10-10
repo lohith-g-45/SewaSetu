@@ -8,7 +8,7 @@ Scenarios the user asked for that are concurrency- or time-dependent
 (connection exhaustion, the duplicate-submission race, the IST deadline cutoff)
 are not single-threaded-deterministic over HTTP; they are proved elsewhere:
 connection exhaustion by the Locust load test run against BOTH builds
-(LOAD_TEST.md), and the others by the unit suite. See docs/verification/.
+(docs/LOAD_TEST.md), and the others by the unit suite. See docs/verification/.
 """
 import os
 import sys

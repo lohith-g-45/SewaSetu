@@ -226,8 +226,8 @@ The suite is **97 tests** and all pass on the current `main`.
 than two (red then green). The test still fully covers the fix; I'm noting the
 deviation from strict test-first rather than hiding it.
 
-Data-repair counts are in **DATA_REPAIRS.md**; the load-test before/after is in
-**LOAD_TEST.md**; judgement calls are in **DECISIONS.md**.
+Data-repair counts are in **docs/DATA_REPAIRS.md**; the load-test before/after is in
+**docs/LOAD_TEST.md**; judgement calls are in **docs/DECISIONS.md**.
 
 ## What I chose NOT to do (and why)
 
@@ -290,7 +290,7 @@ the raw pytest output to `docs/verification/inherited.txt` and `fixed.txt`.
   single-threaded-deterministic over the test client. It is proved black-box by
   the Locust load test run against **both** builds: the inherited build fails
   2.06% of requests with `FATAL: sorry, too many clients already`; the fixed
-  build 0%. See `LOAD_TEST.md`.
+  build 0%. See `docs/LOAD_TEST.md`.
 - **Duplicate-application race / app-number collision** — a timing race; the
   unit suite (`tests/test_duplicates.py`) pins the fixed invariant (one active
   row, no collision) and the unique partial index enforces it.

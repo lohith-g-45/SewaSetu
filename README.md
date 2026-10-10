@@ -25,7 +25,7 @@ The five highest-impact defects, by citizen harm:
 4. **Month-end outage** — a new DB connection per request, held during slow PDF
    work, exhausted Postgres under load. Now a bounded pool that queues under
    surge, with the connection released before the PDF. Measured: errors
-   2.06% → 0%, throughput +41% (see `LOAD_TEST.md`).
+   2.06% → 0%, throughput +41% (see `docs/LOAD_TEST.md`).
 5. **DOB day/month swap** — dates parsed month-first silently changed ages and
    locked people out. Now day-first (DD/MM/YYYY), with eligibility checked on the
    application date.
@@ -92,12 +92,12 @@ own Host is accepted while a forged one is rejected (`tests/test_mcp_host_header
 ## Data repairs
 
 Idempotent, audited, dry-run-first migrations in `app/scripts/repair_data.py`.
-Real before/after counts in `DATA_REPAIRS.md`. Nothing is wiped or re-seeded.
+Real before/after counts in `docs/DATA_REPAIRS.md`. Nothing is wiped or re-seeded.
 
 ## Deployment
 
 Full procedure, first-boot ordering, and the measured memory budget are in
-`DEPLOY.md`. On a small (≈1 GB RAM) free VM, one idempotent command does
+`docs/DEPLOY.md`. On a small (≈1 GB RAM) free VM, one idempotent command does
 everything — 2 GB swap, low-parallelism build, stack up, and (on first boot)
 seed → migrate → repair → serve, automatically:
 
@@ -110,19 +110,18 @@ Caddy obtains HTTPS automatically for `<ip>.sslip.io` (no DNS setup). On first
 boot Postgres loads the 100k-row seed once, then the app container applies
 migrations, runs the deemed-approval catch-up, and repairs corrupted names
 before serving (idempotent); cron reruns the sweep nightly at 02:00 IST. The
-whole stack measures ≈545 MB resident with the 100k seed — see `DEPLOY.md`.
+whole stack measures ≈545 MB resident with the 100k seed — see `docs/DEPLOY.md`.
 
 ## Document index
 
 | File | What it is |
 |---|---|
 | `INVESTIGATION.md` | Step-1 investigation + the full test→fix table and "what I chose not to do" |
-| `SECURITY.md` | Threat model and every security fix |
-| `DATA_REPAIRS.md` | The two data repairs with real before/after counts |
-| `LOAD_TEST.md` | Month-end load test, before/after numbers |
-| `DEPLOY.md` | Low-RAM (≈1 GB) VM deploy: swap, build, first-boot ordering, measured memory budget |
+| `docs/SECURITY.md` | Threat model and every security fix |
+| `docs/DATA_REPAIRS.md` | The two data repairs with real before/after counts |
+| `docs/LOAD_TEST.md` | Month-end load test, before/after numbers |
+| `docs/DEPLOY.md` | Low-RAM (≈1 GB) VM deploy: swap, build, first-boot ordering, measured memory budget |
 | `docs/MCP_CLIENTS.md` | Exact public MCP URLs, tokens, and client config (MCP Inspector, Claude Desktop) |
-| `DECISIONS.md` | Judgement calls made autonomously |
+| `docs/DECISIONS.md` | Judgement calls made autonomously |
 | `AI_USAGE.md` | How AI was used, including real mistakes caught |
-| `LOOM_SCRIPT.md` | Walkthrough script for the demo video |
 | `BRIEF.md` / `prompts/PROMPT.md` | The original brief |

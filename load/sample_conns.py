@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Sample the live Postgres connection count for a database while a load test
-runs, and report the peak. Real numbers for the LOAD_TEST.md before/after table.
+runs, and report the peak. Real numbers for the docs/LOAD_TEST.md before/after table.
 
     python load/sample_conns.py <dbname> <seconds>
 """
