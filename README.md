@@ -9,6 +9,19 @@ built **test-first** with the failing test committed before each fix.
 Start with the DC's briefing (`dc-briefing.mp3`) and `BRIEF.md`, then
 `INVESTIGATION.md`.
 
+## Live deployment
+
+| What | URL |
+|---|---|
+| Portal | https://34.100.253.46.sslip.io |
+| Citizen MCP | https://34.100.253.46.sslip.io/mcp/citizen/ |
+| Admin MCP (bearer token required) | https://34.100.253.46.sslip.io/mcp/admin/ |
+| Eval dashboard | https://34.100.253.46.sslip.io/evals |
+| Health (shows deployed git SHA) | https://34.100.253.46.sslip.io/healthz |
+| SMS gateway console (simulated) | https://34.100.253.46.sslip.io/__gateway/ |
+
+Admin credentials are shared with the assessors separately, never in this repo.
+
 ## What was fixed (headline)
 
 The five highest-impact defects, by citizen harm:
